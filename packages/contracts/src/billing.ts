@@ -92,7 +92,7 @@ export interface Invoice {
   postedAt: string | null;
   cancelledAt: string | null;
   version: number;
-  /** Non-blocking warnings, e.g. CREDIT_LIMIT_EXCEEDED. */
+  /** Non-blocking warnings from posting (none defined currently). */
   warnings: { code: string; message: string }[];
   payments: { paymentId: string; number: string; date: string; method: string; amount: string }[];
 }
@@ -139,8 +139,17 @@ export const reversePaymentRequest = z.object({
   bounced: z.boolean().default(false),
 });
 
+export const CHEQUE_STATUSES = ['IN_HAND', 'DEPOSITED', 'CLEARED', 'BOUNCED'] as const;
+export type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
+
+/** Optional step: cheque taken to the bank. */
+export const depositChequeRequest = z.object({ date: z.coerce.date().optional() });
+/** Bank confirms the cheque: money moves from Cheques in Hand to Bank. */
+export const clearChequeRequest = z.object({ date: z.coerce.date().optional() });
+
 export const paymentListQuery = paginationQuery.extend({
   customerId: uuid.optional(),
+  chequeStatus: z.enum(CHEQUE_STATUSES).optional(),
   method: z.enum(PAYMENT_METHODS).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
@@ -161,6 +170,10 @@ export interface Payment {
   chequeDate: string | null;
   notes: string | null;
   status: 'RECORDED' | 'REVERSED' | 'BOUNCED';
+  /** null for non-cheque payments */
+  chequeStatus: ChequeStatus | null;
+  depositedOn: string | null;
+  clearedOn: string | null;
   reversalReason: string | null;
   allocations: { invoiceId: string; invoiceNumber: string; amount: string }[];
   createdAt: string;
@@ -192,7 +205,7 @@ export interface LedgerEntry {
 }
 
 export interface CustomerLedger {
-  customer: { id: string; name: string; code: string; phone: string | null; creditLimit: string | null; paymentTermsDays: number | null };
+  customer: { id: string; name: string; code: string; phone: string | null; paymentTermsDays: number | null };
   from: string | null;
   to: string | null;
   openingBalance: string;
@@ -227,6 +240,8 @@ export interface DashboardSummary {
   overdueReceivable: string;
   invoicesDueToday: number;
   lowStockCount: number;
+  chequesInHandAmount: string;
+  chequesInHandCount: number;
   recentInvoices: InvoiceSummary[];
   recentPayments: Payment[];
 }

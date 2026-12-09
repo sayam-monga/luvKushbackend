@@ -171,10 +171,6 @@ export class InvoicesService {
 
     const customer = await tx.customer.findUniqueOrThrow({ where: { id: inv.customerId } });
     const warnings: Invoice['warnings'] = [];
-    const balance = await this.journal.customerBalance(tx, ctx.tenantId, inv.customerId);
-    if (customer.creditLimit && balance.add(inv.grandTotal).greaterThan(customer.creditLimit)) {
-      warnings.push({ code: 'CREDIT_LIMIT_EXCEEDED', message: `Customer balance will be ₹${balance.add(inv.grandTotal).toFixed(2)}, above the credit limit of ₹${customer.creditLimit.toFixed(2)}` });
-    }
 
     const number = await nextDocumentNumber(tx, ctx.tenantId, 'INV', inv.invoiceDate);
     const { buyerState: _b, ...parties } = await this.parties(tx, ctx.tenantId, inv.customerId);

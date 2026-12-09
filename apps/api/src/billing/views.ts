@@ -68,7 +68,8 @@ export function paymentView(p: FullPayment, customerName: string): Payment {
     id: p.id, number: p.number, customerId: p.customerId, customerName, paymentDate: isoDate(p.paymentDate), method: p.method,
     amount: f(p.amount), allocatedAmount: f(allocated), unallocatedAmount: f(active ? p.amount.sub(allocated) : dec(0)),
     reference: p.reference, bankName: p.bankName, chequeDate: p.chequeDate ? isoDate(p.chequeDate) : null, notes: p.notes,
-    status: p.status, reversalReason: p.reversalReason,
+    status: p.status, reversalReason: p.reversalReason, chequeStatus: p.chequeStatus,
+    depositedOn: p.depositedOn ? isoDate(p.depositedOn) : null, clearedOn: p.clearedOn ? isoDate(p.clearedOn) : null,
     allocations: p.allocations.map((a) => ({ invoiceId: a.invoiceId, invoiceNumber: a.invoice.number ?? '', amount: f(a.amount) })),
     createdAt: p.createdAt.toISOString(),
   };

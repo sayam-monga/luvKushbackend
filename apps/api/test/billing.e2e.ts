@@ -14,7 +14,7 @@ async function setup(opts: { stock?: string } = {}) {
   const s = await registerTenant(app);
   const h = await createHandle(s); // PCS ₹12, BOX(50) ₹500, GST 18%
   await s.api.post('/inventory/adjustments', { productId: h.product.id, unitId: h.pcs, operation: 'OPENING', quantity: opts.stock ?? '1000' }).expect(201);
-  const cust = (await s.api.post('/customers', { name: 'Sharma Hardware', paymentTermsDays: 30, creditLimit: '5000' }).expect(201)).body;
+  const cust = (await s.api.post('/customers', { name: 'Sharma Hardware', paymentTermsDays: 30 }).expect(201)).body;
   return { s, ...h, cust };
 }
 const bill = (s: Session, customerId: string, items: object[], post = true) => s.api.post('/invoices', { customerId, items, post });
@@ -75,7 +75,8 @@ describe('Billing: create bill → collect → ledger', () => {
     expect(tb.balanced).toBe(true);
     const acct = (code: string) => tb.accounts.find((a: { code: string }) => a.code === code);
     expect(acct('1000').debit).toBe('500.0000');   // cash
-    expect(acct('1010').debit).toBe('1000.0000');  // bank (cheque)
+    expect(acct('1020').debit).toBe('1000.0000');  // cheque still in hand, not yet in bank
+    expect(acct('1010').debit).toBe('0.0000');
     expect(acct('1100').debit).toBe('105.0000');   // receivable
   });
 
@@ -167,11 +168,62 @@ describe('Billing: create bill → collect → ledger', () => {
     expect(b).toMatchObject({ isInterState: false, cgstTotal: '10.8000', sgstTotal: '10.8000' });
   });
 
-  it('warns (does not block) when the credit limit is exceeded', async () => {
-    const { s, product, box, cust } = await setup(); // limit 5000
-    const inv = (await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '10' }]).expect(201)).body; // 5900
-    expect(inv.status).toBe('POSTED');
-    expect(inv.warnings.map((w: { code: string }) => w.code)).toEqual(['CREDIT_LIMIT_EXCEEDED']);
+  it('has no credit limit: large bills post without warnings', async () => {
+    const { s, product, box, cust } = await setup();
+    const inv = (await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '19' }]).expect(201)).body;
+    expect(inv).toMatchObject({ status: 'POSTED', warnings: [] });
+    expect((await s.api.get(`/customers/${cust.id}`)).body.creditLimit).toBeUndefined();
+  });
+
+  it('cheque lifecycle: in hand → deposited → cleared into bank', async () => {
+    const { s, product, box, cust } = await setup();
+    await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '1' }]).expect(201); // 590
+    const chq = (await pay(s, { customerId: cust.id, amount: '590', method: 'CHEQUE', reference: '100200', bankName: 'SBI', chequeDate: '2027-01-15' }).expect(201)).body;
+    expect(chq).toMatchObject({ chequeStatus: 'IN_HAND', depositedOn: null, clearedOn: null, chequeDate: '2027-01-15' });
+    // The customer's dues go down as soon as the cheque is received
+    expect((await ledger(s, cust.id)).closingBalance).toBe('0.0000');
+    const tb = async () => Object.fromEntries((await s.api.get('/accounting/trial-balance')).body.accounts.map((a: { code: string; debit: string }) => [a.code, a.debit]));
+    expect((await tb())['1020']).toBe('590.0000');
+
+    let dash = (await s.api.get('/dashboard/summary')).body;
+    expect(dash).toMatchObject({ chequesInHandAmount: '590.0000', chequesInHandCount: 1 });
+    expect((await s.api.get('/payments?chequeStatus=IN_HAND')).body.total).toBe(1);
+
+    const dep = (await s.api.post(`/payments/${chq.id}/deposit`, {}).expect(200)).body;
+    expect(dep.chequeStatus).toBe('DEPOSITED');
+    await s.api.post(`/payments/${chq.id}/deposit`, {}).expect(422);
+    expect((await s.api.get('/dashboard/summary')).body.chequesInHandCount).toBe(1); // deposited but not cleared still counts
+
+    const clr = (await s.api.post(`/payments/${chq.id}/clear`, {}).expect(200)).body;
+    expect(clr.chequeStatus).toBe('CLEARED');
+    expect(clr.clearedOn).not.toBeNull();
+    const after = await tb();
+    expect([after['1020'], after['1010']]).toEqual(['0.0000', '590.0000']);
+    dash = (await s.api.get('/dashboard/summary')).body;
+    expect(dash).toMatchObject({ chequesInHandAmount: '0.0000', chequesInHandCount: 0 });
+    // Customer ledger is unaffected by clearance (it is a bank movement)
+    expect((await ledger(s, cust.id)).entries).toHaveLength(2);
+
+    // A cleared cheque can't "bounce"; a wrong entry can still be reversed, undoing bank and receipt
+    expect((await s.api.post(`/payments/${chq.id}/reverse`, { reason: 'late bounce', bounced: true }).expect(422)).body.code).toBe('CHEQUE_ALREADY_CLEARED');
+    await s.api.post(`/payments/${chq.id}/reverse`, { reason: 'Entered for wrong customer' }).expect(200);
+    const fin = await tb();
+    expect([fin['1020'], fin['1010'], fin['1100']]).toEqual(['0.0000', '0.0000', '590.0000']);
+    expect((await s.api.get('/accounting/trial-balance')).body.balanced).toBe(true);
+  });
+
+  it('a deposited cheque can bounce; cash cannot be deposited', async () => {
+    const { s, product, box, cust } = await setup();
+    await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '1' }]).expect(201);
+    const chq = (await pay(s, { customerId: cust.id, amount: '590', method: 'CHEQUE', reference: '5555' }).expect(201)).body;
+    await s.api.post(`/payments/${chq.id}/deposit`, {}).expect(200);
+    const b = (await s.api.post(`/payments/${chq.id}/reverse`, { reason: 'Signature mismatch', bounced: true }).expect(200)).body;
+    expect(b).toMatchObject({ status: 'BOUNCED', chequeStatus: 'BOUNCED' });
+    expect((await ledger(s, cust.id)).closingBalance).toBe('590.0000');
+    await s.api.post(`/payments/${chq.id}/clear`, {}).expect(422);
+    const cash = (await pay(s, { customerId: cust.id, amount: '10', method: 'CASH' }).expect(201)).body;
+    expect(cash.chequeStatus).toBeNull();
+    await s.api.post(`/payments/${cash.id}/deposit`, {}).expect(400);
   });
 });
 

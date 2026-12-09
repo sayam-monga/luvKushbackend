@@ -7,7 +7,6 @@ import {
 import { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { Ctx, RequestContext, RequirePermissions } from '../common/context';
-import { dec, s4 } from '../common/decimal';
 import { StaleVersionException } from '../common/errors';
 import { assertTenantRefs } from '../common/tenant';
 import { ZodPipe } from '../common/zod.pipe';
@@ -18,7 +17,7 @@ type Full = Prisma.CustomerGetPayload<{ include: typeof include }>;
 const view = (c: Full) => ({
   id: c.id, code: c.code, name: c.name, gstin: c.gstin, phone: c.phone, email: c.email,
   category: c.category ? { id: c.category.id, name: c.category.name } : null,
-  priceListId: c.priceListId, creditLimit: s4(c.creditLimit), paymentTermsDays: c.paymentTermsDays,
+  priceListId: c.priceListId, paymentTermsDays: c.paymentTermsDays,
   isActive: c.isActive, version: c.version, updatedAt: c.updatedAt,
   addresses: c.addresses.map(({ tenantId: _t, customerId: _c, ...a }) => a),
 });
@@ -59,8 +58,7 @@ export class CustomersService {
       const c = await tx.customer.create({
         data: {
           tenantId: ctx.tenantId, code, name: input.name, gstin: input.gstin, phone: input.phone, email: input.email,
-          categoryId: input.categoryId, priceListId: input.priceListId,
-          creditLimit: input.creditLimit ? dec(input.creditLimit) : null, paymentTermsDays: input.paymentTermsDays,
+          categoryId: input.categoryId, priceListId: input.priceListId, paymentTermsDays: input.paymentTermsDays,
           addresses: { create: input.addresses.map((a) => ({ ...a, tenantId: ctx.tenantId })) },
         },
         include,
@@ -75,10 +73,10 @@ export class CustomersService {
       const current = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id }, include });
       if (!current) throw new NotFoundException('Customer not found');
       await assertTenantRefs(tx, ctx.tenantId, { customerCategoryId: input.categoryId, priceListId: input.priceListId });
-      const { version, creditLimit, ...rest } = input;
+      const { version, ...rest } = input;
       const res = await tx.customer.updateMany({
         where: { id, tenantId: ctx.tenantId, version },
-        data: { ...rest, creditLimit: creditLimit === undefined ? undefined : dec(creditLimit), version: { increment: 1 } },
+        data: { ...rest, version: { increment: 1 } },
       });
       if (res.count !== 1) throw new StaleVersionException('Customer', current.version);
       const after = await tx.customer.findUniqueOrThrow({ where: { id }, include });

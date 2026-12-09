@@ -375,7 +375,6 @@ model Customer {
   email            String?
   categoryId       String?  @map("category_id") @db.Uuid
   priceListId      String?  @map("price_list_id") @db.Uuid
-  creditLimit      Decimal? @map("credit_limit") @db.Decimal(19, 4)
   paymentTermsDays Int?     @map("payment_terms_days")
   isActive         Boolean  @default(true) @map("is_active")
   version          Int      @default(1)
@@ -676,6 +675,14 @@ enum PaymentMethod {
   OTHER
 }
 
+/// Cheque lifecycle: received (in hand) → optionally deposited → cleared into bank, or bounced.
+enum ChequeStatus {
+  IN_HAND
+  DEPOSITED
+  CLEARED
+  BOUNCED
+}
+
 enum PaymentStatus {
   RECORDED
   REVERSED
@@ -693,6 +700,9 @@ model Payment {
   reference      String?
   bankName       String?       @map("bank_name")
   chequeDate     DateTime?     @map("cheque_date") @db.Date
+  chequeStatus   ChequeStatus? @map("cheque_status")
+  depositedOn    DateTime?     @map("deposited_on") @db.Date
+  clearedOn      DateTime?     @map("cleared_on") @db.Date
   notes          String?
   status         PaymentStatus @default(RECORDED)
   /// Carried-forward advance for a migrated customer; excluded from collection reports.

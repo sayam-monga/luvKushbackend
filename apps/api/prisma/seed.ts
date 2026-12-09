@@ -41,7 +41,7 @@ async function main() {
     await call('/inventory/adjustments', 'POST', { productId: created.id, unitId: p.baseUnitId, operation: 'OPENING', quantity: '250' }, t);
   }
   for (const name of ['Sharma Hardware Store', 'Gupta Furniture Works', 'Kapoor Interiors']) {
-    await call('/customers', 'POST', { name, paymentTermsDays: 30, creditLimit: '200000' }, t);
+    await call('/customers', 'POST', { name, paymentTermsDays: 30 }, t);
   }
   console.log(`Seeded. Login: ${EMAIL} / ${PASSWORD}`);
 }

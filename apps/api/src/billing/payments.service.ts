@@ -45,6 +45,7 @@ export class PaymentsService {
         data: {
           tenantId: ctx.tenantId, number, customerId: customer.id, paymentDate, method: input.method, amount,
           reference: input.reference, bankName: input.bankName, chequeDate: input.chequeDate ? toBusinessDate(input.chequeDate) : null,
+          chequeStatus: input.method === 'CHEQUE' ? 'IN_HAND' : null,
           notes: input.notes, createdBy: ctx.userId,
         },
       });
@@ -52,7 +53,8 @@ export class PaymentsService {
         date: paymentDate, sourceType: 'PAYMENT', sourceId: p.id,
         narration: `${input.method.replace('_', ' ').toLowerCase()} received from ${customer.name}${input.reference ? ` (${input.reference})` : ''}`,
         lines: [
-          { account: input.method === 'CASH' ? 'CASH' : 'BANK', debit: amount },
+          // A cheque is not money in the bank until it clears
+          { account: input.method === 'CASH' ? 'CASH' : input.method === 'CHEQUE' ? 'CHEQUES_IN_HAND' : 'BANK', debit: amount },
           { account: 'AR', credit: amount, customerId: customer.id },
         ],
       });
@@ -87,10 +89,18 @@ export class PaymentsService {
       if (!p) throw new NotFoundException('Payment not found');
       if (p.status !== 'RECORDED') throw new BusinessRuleException('PAYMENT_REVERSED', 'This payment has already been reversed');
       if (bounced && p.method !== 'CHEQUE') throw new BadRequestException({ code: 'NOT_A_CHEQUE', message: 'Only cheque payments can bounce' });
+      if (bounced && p.chequeStatus === 'CLEARED') {
+        throw new BusinessRuleException('CHEQUE_ALREADY_CLEARED', 'This cheque has already cleared; reverse the payment instead');
+      }
       await this.allocation.releaseForPayment(tx, ctx.tenantId, id);
       const label = bounced ? `Cheque ${p.reference} bounced` : `Reversed ${p.number}`;
+      // Undo the clearance first (bank → cheques in hand), then the receipt itself
+      await this.journal.reverseSource(tx, ctx, 'CHEQUE_CLEARANCE', id, today(), `${label}: ${reason}`, 'CHEQUE_CLEARANCE_REVERSAL');
       await this.journal.reverseSource(tx, ctx, p.isOpeningAdvance ? 'OPENING_BALANCE' : 'PAYMENT', id, today(), `${label}: ${reason}`, 'PAYMENT_REVERSAL');
-      await tx.payment.update({ where: { id }, data: { status: bounced ? 'BOUNCED' : 'REVERSED', reversalReason: reason, reversedAt: new Date() } });
+      await tx.payment.update({
+        where: { id },
+        data: { status: bounced ? 'BOUNCED' : 'REVERSED', reversalReason: reason, reversedAt: new Date(), ...(bounced ? { chequeStatus: 'BOUNCED' } : {}) },
+      });
       // Other unused advances may now cover the reopened bills
       await this.allocation.applyAdvances(tx, ctx, p.customerId);
       await this.audit.record(tx, ctx, { action: bounced ? 'payment.cheque_bounced' : 'payment.reversed', entityType: 'payment', entityId: id, before: { status: 'RECORDED' }, after: { reason } });
@@ -98,11 +108,51 @@ export class PaymentsService {
     });
   }
 
+  /** Optional step: cheque deposited at the bank, still awaiting clearance. */
+  deposit(ctx: RequestContext, id: string, date?: Date): Promise<Payment> {
+    return this.prisma.$transaction(async (tx) => {
+      const p = await this.lockCheque(tx, ctx, id);
+      if (p.chequeStatus !== 'IN_HAND') throw new BusinessRuleException('CHEQUE_NOT_IN_HAND', 'Only cheques in hand can be deposited');
+      const on = toBusinessDate(date ?? new Date());
+      await tx.payment.update({ where: { id }, data: { chequeStatus: 'DEPOSITED', depositedOn: on } });
+      await this.audit.record(tx, ctx, { action: 'cheque.deposited', entityType: 'payment', entityId: id, after: { depositedOn: on } });
+      return this.view(tx, ctx.tenantId, id);
+    });
+  }
+
+  /** Bank has credited the cheque: move the money from Cheques in Hand to Bank. */
+  clear(ctx: RequestContext, id: string, date?: Date): Promise<Payment> {
+    return this.prisma.$transaction(async (tx) => {
+      const p = await this.lockCheque(tx, ctx, id);
+      if (p.chequeStatus !== 'IN_HAND' && p.chequeStatus !== 'DEPOSITED') {
+        throw new BusinessRuleException('CHEQUE_NOT_PENDING', 'Only cheques in hand or deposited can be cleared');
+      }
+      const on = toBusinessDate(date ?? new Date());
+      if (on < p.paymentDate) throw new BadRequestException({ code: 'CLEARED_BEFORE_RECEIVED', message: 'Clearance date cannot be before the cheque was received' });
+      await this.journal.post(tx, ctx, {
+        date: on, sourceType: 'CHEQUE_CLEARANCE', sourceId: id, narration: `Cheque ${p.reference} cleared (${p.number})`,
+        lines: [{ account: 'BANK', debit: p.amount }, { account: 'CHEQUES_IN_HAND', credit: p.amount }],
+      });
+      await tx.payment.update({ where: { id }, data: { chequeStatus: 'CLEARED', clearedOn: on } });
+      await this.audit.record(tx, ctx, { action: 'cheque.cleared', entityType: 'payment', entityId: id, after: { clearedOn: on } });
+      return this.view(tx, ctx.tenantId, id);
+    });
+  }
+
+  private async lockCheque(tx: Tx, ctx: RequestContext, id: string) {
+    const p = await this.allocation.lockPayment(tx, ctx.tenantId, id);
+    if (!p) throw new NotFoundException('Payment not found');
+    if (p.method !== 'CHEQUE') throw new BadRequestException({ code: 'NOT_A_CHEQUE', message: 'This payment is not a cheque' });
+    if (p.status !== 'RECORDED') throw new BusinessRuleException('PAYMENT_REVERSED', 'This payment has been reversed');
+    return p;
+  }
+
   get(tenantId: string, id: string) { return this.view(this.prisma, tenantId, id); }
 
   async list(tenantId: string, q: z.infer<typeof paymentListQuery>) {
     const where: Prisma.PaymentWhereInput = {
-      tenantId, customerId: q.customerId, method: q.method,
+      tenantId, customerId: q.customerId, method: q.method, chequeStatus: q.chequeStatus,
+      ...(q.chequeStatus === 'IN_HAND' || q.chequeStatus === 'DEPOSITED' ? { status: 'RECORDED' as const } : {}),
       paymentDate: { gte: q.from ? toBusinessDate(q.from) : undefined, lte: q.to ? toBusinessDate(q.to) : undefined },
       ...(q.search ? { OR: [{ number: { contains: q.search, mode: 'insensitive' } }, { reference: { contains: q.search, mode: 'insensitive' } }] } : {}),
     };

@@ -72,7 +72,7 @@ export class LedgerService {
       };
     });
     return {
-      customer: { id: c.id, name: c.name, code: c.code, phone: c.phone, creditLimit: c.creditLimit ? f(c.creditLimit) : null, paymentTermsDays: c.paymentTermsDays },
+      customer: { id: c.id, name: c.name, code: c.code, phone: c.phone, paymentTermsDays: c.paymentTermsDays },
       from: from ? isoDate(from) : null, to: to ? isoDate(to) : null,
       openingBalance: f(opening), entries, totalDebit: f(totalDebit), totalCredit: f(totalCredit), closingBalance: f(running),
     };
@@ -177,7 +177,7 @@ export class LedgerService {
     const ar = await this.journal.arAccountId(this.prisma, tenantId);
     const sales = (from: Date) => this.prisma.invoice.aggregate({ where: { tenantId, kind: 'TAX_INVOICE', status: 'POSTED', invoiceDate: { gte: from, lte: t } }, _sum: { grandTotal: true } });
     const collected = (from: Date) => this.prisma.payment.aggregate({ where: { tenantId, status: 'RECORDED', isOpeningAdvance: false, paymentDate: { gte: from, lte: t } }, _sum: { amount: true } });
-    const [ts, ms, tc, mc, arSum, overdue, dueToday, low, recentInv, recentPay] = await Promise.all([
+    const [ts, ms, tc, mc, arSum, overdue, dueToday, low, recentInv, recentPay, cheques] = await Promise.all([
       sales(t), sales(m), collected(t), collected(m),
       this.prisma.journalLine.aggregate({ where: { tenantId, accountId: ar }, _sum: { debit: true, credit: true } }),
       this.prisma.$queryRaw<{ s: Dec | null }[]>`SELECT SUM(grand_total - amount_paid) AS s FROM invoices WHERE tenant_id = ${tenantId}::uuid AND status = 'POSTED' AND amount_paid < grand_total AND due_date < ${t}`,
@@ -188,6 +188,7 @@ export class LedgerService {
           AND COALESCE(b.physical_qty,0) - COALESCE(b.reserved_qty,0) <= p.low_stock_threshold`,
       this.prisma.invoice.findMany({ where: { tenantId, kind: 'TAX_INVOICE', status: { not: 'DRAFT' } }, orderBy: { postedAt: 'desc' }, take: 5 }),
       this.prisma.payment.findMany({ where: { tenantId, isOpeningAdvance: false }, include: paymentInclude, orderBy: { createdAt: 'desc' }, take: 5 }),
+      this.prisma.payment.aggregate({ where: { tenantId, status: 'RECORDED', chequeStatus: { in: ['IN_HAND', 'DEPOSITED'] } }, _sum: { amount: true }, _count: true }),
     ]);
     const names = new Map((await this.prisma.customer.findMany({
       where: { tenantId, id: { in: [...recentInv.map((i) => i.customerId), ...recentPay.map((p) => p.customerId)] } }, select: { id: true, name: true },
@@ -198,6 +199,7 @@ export class LedgerService {
       todayCollections: z(tc._sum.amount), monthCollections: z(mc._sum.amount),
       totalReceivable: f(dec(arSum._sum.debit ?? 0).sub(dec(arSum._sum.credit ?? 0))),
       overdueReceivable: z(overdue[0]?.s), invoicesDueToday: Number(dueToday[0].n), lowStockCount: Number(low[0].n),
+      chequesInHandAmount: z(cheques._sum.amount), chequesInHandCount: cheques._count,
       recentInvoices: recentInv.map((i) => invoiceSummary(i, names.get(i.customerId) ?? '')),
       recentPayments: recentPay.map((p) => paymentView(p, names.get(p.customerId) ?? '')),
     };

@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
-  allocatePaymentRequest, cancelInvoiceRequest, createInvoiceRequest, CreateInvoiceRequest, invoiceListQuery, ledgerQuery,
+  allocatePaymentRequest, cancelInvoiceRequest, clearChequeRequest, depositChequeRequest, createInvoiceRequest, CreateInvoiceRequest, invoiceListQuery, ledgerQuery,
   openingBalanceRequest, paymentListQuery, recordPaymentRequest, RecordPaymentRequest, reversePaymentRequest, updateInvoiceRequest, UpdateInvoiceRequest,
 } from '@wholesaleos/contracts';
 import { z } from 'zod';
@@ -52,6 +52,14 @@ export class PaymentsController {
   @Post(':id/allocate') @HttpCode(200) @RequirePermissions('payment.create')
   allocate(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(allocatePaymentRequest)) body: z.infer<typeof allocatePaymentRequest>) {
     return this.payments.allocate(ctx, id, body.allocations);
+  }
+  @Post(':id/deposit') @HttpCode(200) @RequirePermissions('payment.create')
+  deposit(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(depositChequeRequest)) body: z.infer<typeof depositChequeRequest>) {
+    return this.payments.deposit(ctx, id, body.date);
+  }
+  @Post(':id/clear') @HttpCode(200) @RequirePermissions('payment.create')
+  clear(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(clearChequeRequest)) body: z.infer<typeof clearChequeRequest>) {
+    return this.payments.clear(ctx, id, body.date);
   }
   @Post(':id/reverse') @HttpCode(200) @RequirePermissions('payment.reverse')
   reverse(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reversePaymentRequest)) body: z.infer<typeof reversePaymentRequest>) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { nonNegativeDecimal, paginationQuery, uuid } from './common';
+import { paginationQuery, uuid } from './common';
 
 export const addressInput = z.object({
   type: z.enum(['BILLING', 'SHIPPING']).default('BILLING'),
@@ -19,7 +19,6 @@ export const createCustomerRequest = z.object({
   email: z.string().trim().toLowerCase().email().optional(),
   categoryId: uuid.optional(),
   priceListId: uuid.optional(),
-  creditLimit: nonNegativeDecimal.optional(),
   paymentTermsDays: z.number().int().min(0).max(365).optional(),
   addresses: z.array(addressInput).default([]),
 });
