@@ -180,6 +180,12 @@ describe('Billing: create bill → collect → ledger', () => {
     await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '1' }]).expect(201); // 590
     const chq = (await pay(s, { customerId: cust.id, amount: '590', method: 'CHEQUE', reference: '100200', bankName: 'SBI', chequeDate: '2027-01-15' }).expect(201)).body;
     expect(chq).toMatchObject({ chequeStatus: 'IN_HAND', depositedOn: null, clearedOn: null, chequeDate: '2027-01-15' });
+    // Post-dated: cannot clear before the date on the cheque
+    expect((await s.api.post(`/payments/${chq.id}/clear`, {}).expect(422)).body.code).toBe('POST_DATED_CHEQUE');
+    await s.api.post(`/payments/${chq.id}/clear`, { date: '2027-01-15' }).expect(200);
+    await s.api.post(`/payments/${chq.id}/reverse`, { reason: 'test reset' }).expect(200);
+    const chq2 = (await pay(s, { customerId: cust.id, amount: '590', method: 'CHEQUE', reference: '100201', bankName: 'SBI' }).expect(201)).body;
+    Object.assign(chq, chq2);
     // The customer's dues go down as soon as the cheque is received
     expect((await ledger(s, cust.id)).closingBalance).toBe('0.0000');
     const tb = async () => Object.fromEntries((await s.api.get('/accounting/trial-balance')).body.accounts.map((a: { code: string; debit: string }) => [a.code, a.debit]));
@@ -202,7 +208,7 @@ describe('Billing: create bill → collect → ledger', () => {
     dash = (await s.api.get('/dashboard/summary')).body;
     expect(dash).toMatchObject({ chequesInHandAmount: '0.0000', chequesInHandCount: 0 });
     // Customer ledger is unaffected by clearance (it is a bank movement)
-    expect((await ledger(s, cust.id)).entries).toHaveLength(2);
+    expect((await ledger(s, cust.id)).entries).toHaveLength(4); // bill, receipt, reversal, new receipt: clearing adds nothing
 
     // A cleared cheque can't "bounce"; a wrong entry can still be reversed, undoing bank and receipt
     expect((await s.api.post(`/payments/${chq.id}/reverse`, { reason: 'late bounce', bounced: true }).expect(422)).body.code).toBe('CHEQUE_ALREADY_CLEARED');
@@ -344,5 +350,19 @@ describe('Allocation rules, safety and access', () => {
         lines: { create: [{ tenantId: s.tenantId, accountId: acct.id, debit: 10, entryDate: new Date() }] },
       } })).rejects.toThrow(/unbalanced/);
     } finally { await raw.$disconnect(); }
+  });
+});
+
+describe('Dashboard receivable', () => {
+  it('does not net advances against what other customers owe', async () => {
+    const { s, product, pcs, cust } = await setup();
+    const adv = (await s.api.post('/customers', { name: 'Advance Payer' }).expect(201)).body;
+    await bill(s, cust.id, [{ productId: product.id, unitId: pcs, quantity: '10' }]).expect(201); // 142 owed
+    await pay(s, { customerId: adv.id, amount: '1000', method: 'CASH' }).expect(201);              // 1000 advance
+    expect((await s.api.get('/dashboard/summary')).body).toMatchObject({ totalReceivable: '142.0000', advancesHeld: '1000.0000' });
+  });
+  it('validation errors carry a code', async () => {
+    const { s } = await setup();
+    expect((await s.api.post('/customers', { name: '' }).expect(400)).body.code).toBe('VALIDATION_FAILED');
   });
 });

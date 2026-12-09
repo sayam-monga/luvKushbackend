@@ -179,7 +179,10 @@ export class LedgerService {
     const collected = (from: Date) => this.prisma.payment.aggregate({ where: { tenantId, status: 'RECORDED', isOpeningAdvance: false, paymentDate: { gte: from, lte: t } }, _sum: { amount: true } });
     const [ts, ms, tc, mc, arSum, overdue, dueToday, low, recentInv, recentPay, cheques] = await Promise.all([
       sales(t), sales(m), collected(t), collected(m),
-      this.prisma.journalLine.aggregate({ where: { tenantId, accountId: ar }, _sum: { debit: true, credit: true } }),
+      this.prisma.$queryRaw<{ owed: Dec | null; advance: Dec | null }[]>`
+        SELECT COALESCE(SUM(GREATEST(b, 0)), 0) AS owed, COALESCE(SUM(GREATEST(-b, 0)), 0) AS advance FROM (
+          SELECT SUM(debit) - SUM(credit) AS b FROM journal_lines
+          WHERE tenant_id = ${tenantId}::uuid AND account_id = ${ar}::uuid GROUP BY customer_id) t`,
       this.prisma.$queryRaw<{ s: Dec | null }[]>`SELECT SUM(grand_total - amount_paid) AS s FROM invoices WHERE tenant_id = ${tenantId}::uuid AND status = 'POSTED' AND amount_paid < grand_total AND due_date < ${t}`,
       this.prisma.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM invoices WHERE tenant_id = ${tenantId}::uuid AND status = 'POSTED' AND amount_paid < grand_total AND due_date = ${t}`,
       this.prisma.$queryRaw<{ n: bigint }[]>`
@@ -197,7 +200,7 @@ export class LedgerService {
     return {
       todaySales: z(ts._sum.grandTotal), monthSales: z(ms._sum.grandTotal),
       todayCollections: z(tc._sum.amount), monthCollections: z(mc._sum.amount),
-      totalReceivable: f(dec(arSum._sum.debit ?? 0).sub(dec(arSum._sum.credit ?? 0))),
+      totalReceivable: z(arSum[0]?.owed), advancesHeld: z(arSum[0]?.advance),
       overdueReceivable: z(overdue[0]?.s), invoicesDueToday: Number(dueToday[0].n), lowStockCount: Number(low[0].n),
       chequesInHandAmount: z(cheques._sum.amount), chequesInHandCount: cheques._count,
       recentInvoices: recentInv.map((i) => invoiceSummary(i, names.get(i.customerId) ?? '')),

@@ -236,7 +236,10 @@ export interface DashboardSummary {
   monthSales: string;
   todayCollections: string;
   monthCollections: string;
+  /** Sum of what customers owe (customers with advances are NOT netted off). */
   totalReceivable: string;
+  /** Sum of advances held from customers. */
+  advancesHeld: string;
   overdueReceivable: string;
   invoicesDueToday: number;
   lowStockCount: number;

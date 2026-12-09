@@ -7,7 +7,7 @@ import { JournalService } from '../accounting/journal.service';
 import { nextDocumentNumber } from '../accounting/sequence';
 import { AuditService } from '../audit/audit.service';
 import { RequestContext } from '../common/context';
-import { today, toBusinessDate } from '../common/dates';
+import { isoDate, today, toBusinessDate } from '../common/dates';
 import { dec } from '../common/decimal';
 import { BusinessRuleException } from '../common/errors';
 import { IdempotencyService } from '../common/idempotency';
@@ -129,6 +129,10 @@ export class PaymentsService {
       }
       const on = toBusinessDate(date ?? new Date());
       if (on < p.paymentDate) throw new BadRequestException({ code: 'CLEARED_BEFORE_RECEIVED', message: 'Clearance date cannot be before the cheque was received' });
+      // A post-dated cheque cannot be presented, so cannot clear, before the date written on it
+      if (p.chequeDate && on < p.chequeDate) {
+        throw new BusinessRuleException('POST_DATED_CHEQUE', `This is a post-dated cheque and cannot clear before ${isoDate(p.chequeDate)}`);
+      }
       await this.journal.post(tx, ctx, {
         date: on, sourceType: 'CHEQUE_CLEARANCE', sourceId: id, narration: `Cheque ${p.reference} cleared (${p.number})`,
         lines: [{ account: 'BANK', debit: p.amount }, { account: 'CHEQUES_IN_HAND', credit: p.amount }],

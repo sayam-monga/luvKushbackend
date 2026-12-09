@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens. One accent (deep teal #0F766E) used only for primary buttons,
+ * focus rings and the active nav marker. Status colours are muted, never saturated.
+ */
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0f766e;
+  --color-brand-700: #115e59;
+  --color-brand-900: #134e4a;
+
+  /* Muted semantic colours: owed/overdue red, paid green, pending amber */
+  --color-red-50: #fef3f2;
+  --color-red-200: #fecdca;
+  --color-red-300: #fda29b;
+  --color-red-600: #b42318;
+  --color-red-700: #b42318;
+  --color-red-800: #912018;
+  --color-emerald-50: #ecfdf3;
+  --color-emerald-200: #abefc6;
+  --color-emerald-600: #067647;
+  --color-emerald-700: #067647;
+  --color-emerald-900: #054f31;
+  --color-amber-50: #fffaeb;
+  --color-amber-200: #fedf89;
+  --color-amber-300: #fec84b;
+  --color-amber-400: #fdb022;
+  --color-amber-700: #93370d;
+  --color-amber-800: #93370d;
+  --color-amber-900: #7a2e0e;
+
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  /* The only shadow in the app: popovers, menus and dialogs */
+  --shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  body {
+    background: #fafafa;
+    color: var(--color-zinc-900);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  /* Numbers line up in columns */
+  .num {
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+  input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type='number'] { -moz-appearance: textfield; }
+  :focus-visible { outline-color: var(--color-brand-600); }
+}
+
+.print-only { display: none; }
+
+@media print {
+  @page { size: A4; margin: 12mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  /* Secondary greys print too light on most office printers */
+  .print-area .text-zinc-500, .print-area .text-zinc-600 { color: #3f3f46 !important; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  .print-area { box-shadow: none !important; border: none !important; border-radius: 0 !important; margin: 0 !important; }
+  main { padding: 0 !important; max-width: none !important; }
+  .app-content { padding-left: 0 !important; }
+  table { page-break-inside: auto; }
+  tr { page-break-inside: avoid; }
+  a { color: inherit !important; text-decoration: none !important; }
+}

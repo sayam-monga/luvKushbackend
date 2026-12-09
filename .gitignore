@@ -7,3 +7,5 @@ coverage/
 *.log
 .DS_Store
 .Codex/gitignore/
+.next/
+apps/owner-web/screenshots/

@@ -1,0 +1,137 @@
+import type {
+  AuthTokens,
+  CreateCustomerRequest,
+  CreateInvoiceRequest,
+  CreateProductRequest,
+  CustomerLedger,
+  CustomerOutstanding,
+  Invoice,
+  InvoiceSummary,
+  LoginRequest,
+  LoginResponse,
+  OutstandingReportRow,
+  Paginated,
+  Payment,
+  ResolvedPrice,
+  StockAdjustmentRequest,
+  StockRow,
+  UpdateCustomerRequest,
+  UpdateInvoiceRequest,
+  UpdateProductRequest,
+} from '@wholesaleos/contracts';
+import { api, request } from './client';
+import type {
+  Brand, Category, ChequeStatus, Customer, CustomerCategory, DashboardData, MeResponse, PaymentRecord, Product, StockMovement, Unit, Warehouse,
+} from './types';
+
+/** Shape accepted by POST /payments (contract input type; dates sent as YYYY-MM-DD). */
+export interface RecordPaymentBody {
+  customerId: string;
+  amount: string;
+  method: Payment['method'];
+  paymentDate?: string;
+  reference?: string;
+  bankName?: string;
+  chequeDate?: string;
+  notes?: string;
+}
+
+type Wire<T> = { [K in keyof T]: T[K] extends Date | undefined ? string | undefined : T[K] };
+export type CreateInvoiceBody = Wire<CreateInvoiceRequest>;
+export type UpdateInvoiceBody = Wire<UpdateInvoiceRequest>;
+
+export interface InvoiceListParams {
+  customerId?: string;
+  status?: Invoice['status'];
+  paymentStatus?: Invoice['paymentStatus'];
+  overdueOnly?: boolean;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface PaymentListParams {
+  customerId?: string;
+  method?: Payment['method'];
+  chequeStatus?: ChequeStatus;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export const authApi = {
+  login: (body: LoginRequest) => request<LoginResponse>('POST', '/auth/login', { body, auth: false }),
+  me: () => api.get<MeResponse>('/auth/me'),
+  logout: () => api.post<void>('/auth/logout'),
+};
+export type { AuthTokens };
+
+export const customersApi = {
+  list: (q: { search?: string; page?: number; pageSize?: number; categoryId?: string; includeInactive?: boolean }) =>
+    api.get<Paginated<Customer>>('/customers', q),
+  get: (id: string) => api.get<Customer>(`/customers/${id}`),
+  create: (body: CreateCustomerRequest) => api.post<Customer>('/customers', body),
+  update: (id: string, body: UpdateCustomerRequest) => api.patch<Customer>(`/customers/${id}`, body),
+  categories: () => api.get<CustomerCategory[]>('/customer-categories'),
+  createCategory: (body: { name: string }) => api.post<CustomerCategory>('/customer-categories', body),
+  ledger: (id: string, q: { from?: string; to?: string }) => api.get<CustomerLedger>(`/customers/${id}/ledger`, q),
+  outstanding: (id: string) => api.get<CustomerOutstanding>(`/customers/${id}/outstanding`),
+  setOpeningBalance: (id: string, body: { amount: string; asOf: string; notes?: string }) =>
+    api.post<unknown>(`/customers/${id}/opening-balance`, body),
+};
+
+export const productsApi = {
+  list: (q: { search?: string; page?: number; pageSize?: number; categoryId?: string; brandId?: string; includeInactive?: boolean }) =>
+    api.get<Paginated<Product>>('/products', q),
+  get: (id: string) => api.get<Product>(`/products/${id}`),
+  byCode: (code: string) => api.get<Product>(`/products/by-code/${encodeURIComponent(code)}`),
+  create: (body: CreateProductRequest) => api.post<Product>('/products', body),
+  update: (id: string, body: UpdateProductRequest) => api.patch<Product>(`/products/${id}`, body),
+  units: () => api.get<Unit[]>('/units'),
+  categories: () => api.get<Category[]>('/categories'),
+  brands: () => api.get<Brand[]>('/brands'),
+};
+
+export const inventoryApi = {
+  stock: (q: { search?: string; lowStockOnly?: boolean; page?: number; pageSize?: number }) =>
+    api.get<Paginated<StockRow>>('/inventory/stock', q),
+  movements: (q: { productId?: string; page?: number; pageSize?: number }) =>
+    api.get<Paginated<StockMovement>>('/inventory/movements', q),
+  adjust: (body: StockAdjustmentRequest, idempotencyKey: string) =>
+    api.post<unknown>('/inventory/adjustments', body, { idempotencyKey }),
+  warehouses: () => api.get<Warehouse[]>('/warehouses'),
+};
+
+export const pricingApi = {
+  resolve: (q: { customerId: string; productId: string; unitId: string }) => api.get<ResolvedPrice>('/pricing/resolve', q),
+};
+
+export const invoicesApi = {
+  list: (q: InvoiceListParams) => api.get<Paginated<InvoiceSummary>>('/invoices', { ...q }),
+  get: (id: string) => api.get<Invoice>(`/invoices/${id}`),
+  create: (body: CreateInvoiceBody, idempotencyKey: string) => api.post<Invoice>('/invoices', body, { idempotencyKey }),
+  update: (id: string, body: UpdateInvoiceBody) => api.put<Invoice>(`/invoices/${id}`, body),
+  remove: (id: string) => api.del<void>(`/invoices/${id}`),
+  post: (id: string) => api.post<Invoice>(`/invoices/${id}/post`),
+  cancel: (id: string, reason: string) => api.post<Invoice>(`/invoices/${id}/cancel`, { reason }),
+};
+
+export const paymentsApi = {
+  list: (q: PaymentListParams) => api.get<Paginated<PaymentRecord>>('/payments', { ...q }),
+  get: (id: string) => api.get<PaymentRecord>(`/payments/${id}`),
+  create: (body: RecordPaymentBody, idempotencyKey: string) => api.post<PaymentRecord>('/payments', body, { idempotencyKey }),
+  /** Apply any advance on this receipt to the customer's open bills (server picks oldest first). */
+  allocate: (id: string) => api.post<PaymentRecord>(`/payments/${id}/allocate`, {}),
+  reverse: (id: string, body: { reason: string; bounced: boolean }) => api.post<PaymentRecord>(`/payments/${id}/reverse`, body),
+  deposit: (id: string, date?: string) => api.post<PaymentRecord>(`/payments/${id}/deposit`, date ? { date } : {}),
+  clear: (id: string, date?: string) => api.post<PaymentRecord>(`/payments/${id}/clear`, date ? { date } : {}),
+};
+
+export const reportsApi = {
+  outstanding: () => api.get<OutstandingReportRow[]>('/reports/outstanding'),
+  dashboard: () => api.get<DashboardData>('/dashboard/summary'),
+};
