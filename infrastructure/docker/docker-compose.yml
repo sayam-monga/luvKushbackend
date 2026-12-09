@@ -1,0 +1,25 @@
+name: wholesaleos
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: wholesaleos
+      POSTGRES_PASSWORD: wholesaleos
+      POSTGRES_DB: wholesaleos
+    ports:
+      # 5544 rather than 5432 so it never collides with a locally installed Postgres
+      - "5544:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wholesaleos"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    ports:
+      # 6390 rather than 6379 for the same no-collision reason
+      - "6390:6379"
+volumes:
+  pgdata:
