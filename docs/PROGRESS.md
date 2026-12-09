@@ -15,9 +15,27 @@
 - Inventory ledger: base-unit normalisation, row locks (`SELECT … FOR UPDATE`), reservations, idempotency keys,
   DB CHECK constraints (no negative / over-reserved stock), append-only movements
 
+## Done: Billing, collections and customer ledger (pulled forward from Phase 4 at the owner's request)
+- Direct billing (no order needed): drafts, post, cancel. Prices from the pricing engine, GST per line
+  (CGST+SGST intra-state, IGST inter-state, place of supply from GSTIN), rupee round-off, credit-limit warning
+- Posting assigns gap-free `INV/<FY>/00001` numbers, freezes seller/buyer details, deducts stock, books the receivable
+- Manual payment collection: cash, cheque (number required), UPI, bank transfer. Auto-applied to the oldest
+  bills first, or to chosen bills; any excess is kept as an advance and used by the next bill automatically
+- Reversal and cheque bounce: bills re-open, ledger debited back. Cancelling a paid bill turns its payments into advance
+- Opening balances (owed or advance) for customers migrated from another system, collected first
+- Customer ledger/statement with running balance and period opening balance, outstanding + aging, outstanding report,
+  dashboard summary, trial balance
+- Double-entry journal underneath; DB enforces balanced, append-only journals and paid ≤ total
+
+## Decisions taken (change if needed)
+- Posting an invoice deducts stock (simple wholesale billing). With orders/dispatch later this becomes configurable
+- Credit limit: warn, don't block
+- Cheque payments go straight to the Bank account (no separate "cheques in hand" clearing account yet)
+- Cancelling is allowed for posted invoices; a GST credit-note flow comes with returns
+
 ## Next
 - Phase 3: orders + lifecycle state machine, picking/dispatch, Socket.IO events after commit
-- Phase 4: invoices (GST), double-entry accounting, payments/allocations, suppliers, purchases
+- Phase 4 remainder: credit notes/returns, expenses, suppliers, purchases, P&L/balance sheet, PDF invoices
 - Phase 5–7: owner web (Next.js), owner Android (Expo), worker Android (Expo)
 - Postgres row-level security as a second tenant-isolation layer
 

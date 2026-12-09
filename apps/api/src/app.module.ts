@@ -3,6 +3,8 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { randomUUID } from 'crypto';
+import { AccountingModule } from './accounting/accounting.module';
+import { BillingModule } from './billing/billing.module';
 import { AuditController } from './audit/audit.controller';
 import { AuditModule } from './audit/audit.service';
 import { AuthController } from './auth/auth.controller';
@@ -32,7 +34,7 @@ function requiredSecret(name: string) {
     JwtModule.register({ global: true, secret: requiredSecret('JWT_ACCESS_SECRET') }),
     // 300 req/min per IP general ceiling: generous for a busy owner, stops runaway scripts
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 300) }]),
-    UsersModule, ProductsModule, CustomersModule, PricingModule, InventoryModule,
+    UsersModule, ProductsModule, CustomersModule, PricingModule, InventoryModule, AccountingModule, BillingModule,
   ],
   controllers: [HealthController, AuthController, AuditController],
   providers: [

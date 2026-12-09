@@ -19,7 +19,9 @@ export class IdempotencyService {
     request: unknown,
     fn: (tx: Tx) => Promise<T>,
   ): Promise<T> {
-    if (!key) return this.prisma.$transaction(fn);
+    // 20s: posting a long invoice locks many stock rows; Prisma's 5s default is too tight
+    const opts = { timeout: 20000 };
+    if (!key) return this.prisma.$transaction(fn, opts);
     // 200 chars is ample for a UUID/ULID key and bounds index size
     if (key.length > 200) throw new BadRequestException('Idempotency-Key too long');
     const requestHash = createHash('sha256').update(JSON.stringify(request ?? null)).digest('hex');
@@ -32,7 +34,7 @@ export class IdempotencyService {
           data: { response: JSON.parse(JSON.stringify(result ?? null)) as Prisma.InputJsonValue },
         });
         return result;
-      });
+      }, opts);
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         const existing = await this.prisma.idempotencyKey.findUnique({ where: { tenantId_scope_key: { tenantId, scope, key } } });

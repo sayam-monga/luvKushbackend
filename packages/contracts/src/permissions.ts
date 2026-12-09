@@ -9,8 +9,8 @@ export const PERMISSIONS = [
   'pricing.read', 'pricing.manage', 'pricing.override',
   'order.read', 'order.create', 'order.confirm', 'order.cancel',
   'warehouse.pick', 'warehouse.dispatch',
-  'invoice.read', 'invoice.create', 'invoice.post',
-  'payment.read', 'payment.create',
+  'invoice.read', 'invoice.create', 'invoice.post', 'invoice.cancel',
+  'payment.read', 'payment.create', 'payment.reverse',
   'accounting.read', 'accounting.manage',
   'supplier.read', 'supplier.manage',
   'purchase.read', 'purchase.manage',
@@ -32,12 +32,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
   ADMIN: all.filter((p) => p !== 'accounting.manage'),
   ACCOUNTANT: [
     'product.read', 'customer.read', 'pricing.read', 'order.read', 'inventory.read',
-    'invoice.read', 'invoice.create', 'invoice.post', 'payment.read', 'payment.create',
+    'invoice.read', 'invoice.create', 'invoice.post', 'invoice.cancel', 'payment.read', 'payment.create', 'payment.reverse',
     'accounting.read', 'accounting.manage', 'supplier.read', 'purchase.read', 'report.read',
   ],
   SALES: [
     'product.read', 'customer.read', 'customer.create', 'customer.update', 'pricing.read',
-    'order.read', 'order.create', 'order.confirm', 'inventory.read', 'invoice.read',
+    'order.read', 'order.create', 'order.confirm', 'inventory.read',
+    'invoice.read', 'invoice.create', 'invoice.post', 'payment.read', 'payment.create',
   ],
   WAREHOUSE_MANAGER: [
     'product.read', 'inventory.read', 'inventory.add', 'inventory.adjust',

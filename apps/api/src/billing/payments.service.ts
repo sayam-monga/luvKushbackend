@@ -1,0 +1,117 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { Payment, RecordPaymentRequest } from '@wholesaleos/contracts';
+import { paymentListQuery } from '@wholesaleos/contracts';
+import { z } from 'zod';
+import { JournalService } from '../accounting/journal.service';
+import { nextDocumentNumber } from '../accounting/sequence';
+import { AuditService } from '../audit/audit.service';
+import { RequestContext } from '../common/context';
+import { today, toBusinessDate } from '../common/dates';
+import { dec } from '../common/decimal';
+import { BusinessRuleException } from '../common/errors';
+import { IdempotencyService } from '../common/idempotency';
+import { PrismaService, Tx } from '../prisma/prisma.service';
+import { AllocationService } from './allocation.service';
+import { paymentInclude, paymentView } from './views';
+
+@Injectable()
+export class PaymentsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly journal: JournalService,
+    private readonly allocation: AllocationService,
+    private readonly idempotency: IdempotencyService,
+  ) {}
+
+  private async view(tx: Tx, tenantId: string, id: string): Promise<Payment> {
+    const p = await tx.payment.findFirst({ where: { tenantId, id }, include: paymentInclude });
+    if (!p) throw new NotFoundException('Payment not found');
+    const c = await tx.customer.findUniqueOrThrow({ where: { id: p.customerId }, select: { name: true } });
+    return paymentView(p, c.name);
+  }
+
+  /** Manual collection (cash, cheque, UPI, transfer): books the money and settles bills. */
+  record(ctx: RequestContext, input: RecordPaymentRequest, idempotencyKey?: string): Promise<Payment> {
+    return this.idempotency.run(ctx.tenantId, 'payment.record', idempotencyKey, input, async (tx) => {
+      const customer = await tx.customer.findFirst({ where: { tenantId: ctx.tenantId, id: input.customerId } });
+      if (!customer) throw new NotFoundException('Customer not found');
+      const paymentDate = toBusinessDate(input.paymentDate ?? new Date());
+      if (paymentDate > today()) throw new BadRequestException({ code: 'FUTURE_DATE', message: 'Payment date cannot be in the future' });
+      const amount = dec(input.amount);
+      const number = await nextDocumentNumber(tx, ctx.tenantId, 'RCPT', paymentDate);
+      const p = await tx.payment.create({
+        data: {
+          tenantId: ctx.tenantId, number, customerId: customer.id, paymentDate, method: input.method, amount,
+          reference: input.reference, bankName: input.bankName, chequeDate: input.chequeDate ? toBusinessDate(input.chequeDate) : null,
+          notes: input.notes, createdBy: ctx.userId,
+        },
+      });
+      await this.journal.post(tx, ctx, {
+        date: paymentDate, sourceType: 'PAYMENT', sourceId: p.id,
+        narration: `${input.method.replace('_', ' ').toLowerCase()} received from ${customer.name}${input.reference ? ` (${input.reference})` : ''}`,
+        lines: [
+          { account: input.method === 'CASH' ? 'CASH' : 'BANK', debit: amount },
+          { account: 'AR', credit: amount, customerId: customer.id },
+        ],
+      });
+      await this.allocation.lockPayment(tx, ctx.tenantId, p.id);
+      const made = await this.allocation.allocate(tx, ctx, p, amount, input.allocations);
+      await this.audit.record(tx, ctx, { action: 'payment.recorded', entityType: 'payment', entityId: p.id, after: {
+        number, amount: amount.toFixed(4), method: input.method, allocations: made.map((m) => ({ invoiceId: m.invoiceId, amount: m.amount.toFixed(4) })),
+      } });
+      return this.view(tx, ctx.tenantId, p.id);
+    });
+  }
+
+  /** Applies a payment's remaining (advance) amount to bills. */
+  allocate(ctx: RequestContext, id: string, allocations?: { invoiceId: string; amount: string }[]): Promise<Payment> {
+    return this.prisma.$transaction(async (tx) => {
+      const p = await this.allocation.lockPayment(tx, ctx.tenantId, id);
+      if (!p) throw new NotFoundException('Payment not found');
+      if (p.status !== 'RECORDED') throw new BusinessRuleException('PAYMENT_REVERSED', 'This payment has been reversed');
+      const free = this.allocation.unallocated(p);
+      if (!free.greaterThan(0)) throw new BusinessRuleException('NOTHING_TO_ALLOCATE', 'This payment is already fully applied');
+      const made = await this.allocation.allocate(tx, ctx, p, free, allocations);
+      if (!made.length) throw new BusinessRuleException('NO_OPEN_INVOICES', 'This customer has no unpaid bills');
+      await this.audit.record(tx, ctx, { action: 'payment.allocated', entityType: 'payment', entityId: id, after: made.map((m) => ({ invoiceId: m.invoiceId, amount: m.amount.toFixed(4) })) });
+      return this.view(tx, ctx.tenantId, id);
+    });
+  }
+
+  /** Reversal (wrong entry) or cheque bounce: bills become due again and the ledger is debited back. */
+  reverse(ctx: RequestContext, id: string, reason: string, bounced: boolean): Promise<Payment> {
+    return this.prisma.$transaction(async (tx) => {
+      const p = await this.allocation.lockPayment(tx, ctx.tenantId, id);
+      if (!p) throw new NotFoundException('Payment not found');
+      if (p.status !== 'RECORDED') throw new BusinessRuleException('PAYMENT_REVERSED', 'This payment has already been reversed');
+      if (bounced && p.method !== 'CHEQUE') throw new BadRequestException({ code: 'NOT_A_CHEQUE', message: 'Only cheque payments can bounce' });
+      await this.allocation.releaseForPayment(tx, ctx.tenantId, id);
+      const label = bounced ? `Cheque ${p.reference} bounced` : `Reversed ${p.number}`;
+      await this.journal.reverseSource(tx, ctx, p.isOpeningAdvance ? 'OPENING_BALANCE' : 'PAYMENT', id, today(), `${label}: ${reason}`, 'PAYMENT_REVERSAL');
+      await tx.payment.update({ where: { id }, data: { status: bounced ? 'BOUNCED' : 'REVERSED', reversalReason: reason, reversedAt: new Date() } });
+      // Other unused advances may now cover the reopened bills
+      await this.allocation.applyAdvances(tx, ctx, p.customerId);
+      await this.audit.record(tx, ctx, { action: bounced ? 'payment.cheque_bounced' : 'payment.reversed', entityType: 'payment', entityId: id, before: { status: 'RECORDED' }, after: { reason } });
+      return this.view(tx, ctx.tenantId, id);
+    });
+  }
+
+  get(tenantId: string, id: string) { return this.view(this.prisma, tenantId, id); }
+
+  async list(tenantId: string, q: z.infer<typeof paymentListQuery>) {
+    const where: Prisma.PaymentWhereInput = {
+      tenantId, customerId: q.customerId, method: q.method,
+      paymentDate: { gte: q.from ? toBusinessDate(q.from) : undefined, lte: q.to ? toBusinessDate(q.to) : undefined },
+      ...(q.search ? { OR: [{ number: { contains: q.search, mode: 'insensitive' } }, { reference: { contains: q.search, mode: 'insensitive' } }] } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.payment.findMany({ where, include: paymentInclude, orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      this.prisma.payment.count({ where }),
+    ]);
+    const cs = await this.prisma.customer.findMany({ where: { tenantId, id: { in: [...new Set(rows.map((r) => r.customerId))] } }, select: { id: true, name: true } });
+    const names = new Map(cs.map((c) => [c.id, c.name]));
+    return { items: rows.map((r) => paymentView(r, names.get(r.customerId) ?? '')), page: q.page, pageSize: q.pageSize, total };
+  }
+}

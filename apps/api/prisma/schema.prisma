@@ -443,6 +443,8 @@ model StockBalance {
 
 enum StockMovementType {
   OPENING
+  SALES_INVOICE
+  SALES_INVOICE_CANCEL
   STOCK_ADD
   ADJUSTMENT
   DAMAGE
@@ -498,4 +500,228 @@ model StockReservation {
 
   @@index([tenantId, referenceType, referenceId])
   @@map("stock_reservations")
+}
+
+// ───────────── Numbering ─────────────
+
+/// Gap-free per-tenant document sequences (GST requires consecutive invoice numbers per FY).
+model DocumentSequence {
+  tenantId String @map("tenant_id") @db.Uuid
+  key      String
+  next     Int    @default(1)
+
+  @@id([tenantId, key])
+  @@map("document_sequences")
+}
+
+// ───────────── Accounting ─────────────
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model Account {
+  id        String      @id @default(uuid()) @db.Uuid
+  tenantId  String      @map("tenant_id") @db.Uuid
+  code      String
+  name      String
+  type      AccountType
+  /// System accounts are referenced by code from business logic and cannot be removed.
+  systemKey String?     @map("system_key")
+  isActive  Boolean     @default(true) @map("is_active")
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz
+
+  lines JournalLine[]
+
+  @@unique([tenantId, code])
+  @@unique([tenantId, systemKey])
+  @@map("accounts")
+}
+
+model JournalEntry {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  number       String
+  entryDate    DateTime @map("entry_date") @db.Date
+  narration    String
+  sourceType   String   @map("source_type")
+  sourceId     String?  @map("source_id") @db.Uuid
+  reversalOfId String?  @unique @map("reversal_of_id") @db.Uuid
+  userId       String?  @map("user_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  lines      JournalLine[]
+  reversalOf JournalEntry?  @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy JournalEntry?  @relation("Reversal")
+
+  @@unique([tenantId, number])
+  @@index([tenantId, sourceType, sourceId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  entryId    String   @map("entry_id") @db.Uuid
+  accountId  String   @map("account_id") @db.Uuid
+  /// Customer sub-ledger for receivable lines.
+  customerId String?  @map("customer_id") @db.Uuid
+  debit      Decimal  @default(0) @db.Decimal(19, 4)
+  credit     Decimal  @default(0) @db.Decimal(19, 4)
+  /// Denormalised from the entry so ledgers can filter/sort without a join.
+  entryDate  DateTime @map("entry_date") @db.Date
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  entry   JournalEntry @relation(fields: [entryId], references: [id])
+  account Account      @relation(fields: [accountId], references: [id])
+
+  @@index([tenantId, customerId, entryDate])
+  @@index([tenantId, accountId, entryDate])
+  @@map("journal_lines")
+}
+
+// ───────────── Invoices ─────────────
+
+enum InvoiceKind {
+  TAX_INVOICE
+  /// Carried-forward receivable for a customer migrated from another system; no items, no GST.
+  OPENING_BALANCE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  POSTED
+  CANCELLED
+}
+
+model Invoice {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  number        String?
+  kind          InvoiceKind   @default(TAX_INVOICE)
+  status        InvoiceStatus @default(DRAFT)
+  customerId    String        @map("customer_id") @db.Uuid
+  invoiceDate   DateTime      @map("invoice_date") @db.Date
+  dueDate       DateTime      @map("due_date") @db.Date
+  isInterState  Boolean       @default(false) @map("is_inter_state")
+  /// Immutable snapshot of seller and buyer details at posting (legal document).
+  parties       Json
+  subtotal      Decimal       @db.Decimal(19, 4)
+  discountTotal Decimal       @map("discount_total") @db.Decimal(19, 4)
+  taxableTotal  Decimal       @map("taxable_total") @db.Decimal(19, 4)
+  cgstTotal     Decimal       @map("cgst_total") @db.Decimal(19, 4)
+  sgstTotal     Decimal       @map("sgst_total") @db.Decimal(19, 4)
+  igstTotal     Decimal       @map("igst_total") @db.Decimal(19, 4)
+  roundOff      Decimal       @map("round_off") @db.Decimal(19, 4)
+  grandTotal    Decimal       @map("grand_total") @db.Decimal(19, 4)
+  amountPaid    Decimal       @default(0) @map("amount_paid") @db.Decimal(19, 4)
+  notes         String?
+  warnings      Json?
+  postedAt      DateTime?     @map("posted_at") @db.Timestamptz
+  cancelledAt   DateTime?     @map("cancelled_at") @db.Timestamptz
+  cancelReason  String?       @map("cancel_reason")
+  createdBy     String        @map("created_by") @db.Uuid
+  version       Int           @default(1)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  items       InvoiceItem[]
+  allocations PaymentAllocation[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, invoiceDate])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id              String  @id @default(uuid()) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  invoiceId       String  @map("invoice_id") @db.Uuid
+  lineNo          Int     @map("line_no")
+  productId       String  @map("product_id") @db.Uuid
+  unitId          String  @map("unit_id") @db.Uuid
+  sku             String
+  description     String
+  hsnCode         String? @map("hsn_code")
+  unitCode        String  @map("unit_code")
+  quantity        Decimal @db.Decimal(19, 4)
+  baseQuantity    Decimal @map("base_quantity") @db.Decimal(19, 4)
+  unitPrice       Decimal @map("unit_price") @db.Decimal(19, 4)
+  discountPercent Decimal @map("discount_percent") @db.Decimal(7, 4)
+  taxRate         Decimal @map("tax_rate") @db.Decimal(7, 4)
+  taxableAmount   Decimal @map("taxable_amount") @db.Decimal(19, 4)
+  cgst            Decimal @db.Decimal(19, 4)
+  sgst            Decimal @db.Decimal(19, 4)
+  igst            Decimal @db.Decimal(19, 4)
+  lineTotal       Decimal @map("line_total") @db.Decimal(19, 4)
+  priceSource     String  @map("price_source")
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_items")
+}
+
+// ───────────── Payments ─────────────
+
+enum PaymentMethod {
+  CASH
+  CHEQUE
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentStatus {
+  RECORDED
+  REVERSED
+  BOUNCED
+}
+
+model Payment {
+  id             String        @id @default(uuid()) @db.Uuid
+  tenantId       String        @map("tenant_id") @db.Uuid
+  number         String
+  customerId     String        @map("customer_id") @db.Uuid
+  paymentDate    DateTime      @map("payment_date") @db.Date
+  method         PaymentMethod
+  amount         Decimal       @db.Decimal(19, 4)
+  reference      String?
+  bankName       String?       @map("bank_name")
+  chequeDate     DateTime?     @map("cheque_date") @db.Date
+  notes          String?
+  status         PaymentStatus @default(RECORDED)
+  /// Carried-forward advance for a migrated customer; excluded from collection reports.
+  isOpeningAdvance Boolean     @default(false) @map("is_opening_advance")
+  reversalReason String?       @map("reversal_reason")
+  reversedAt     DateTime?     @map("reversed_at") @db.Timestamptz
+  createdBy      String        @map("created_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+
+  allocations PaymentAllocation[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, customerId, paymentDate])
+  @@map("payments")
+}
+
+model PaymentAllocation {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  paymentId  String    @map("payment_id") @db.Uuid
+  invoiceId  String    @map("invoice_id") @db.Uuid
+  amount     Decimal   @db.Decimal(19, 4)
+  /// Set when the payment is reversed or the allocation is undone; row kept for history.
+  releasedAt DateTime? @map("released_at") @db.Timestamptz
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([tenantId, invoiceId])
+  @@map("payment_allocations")
 }
