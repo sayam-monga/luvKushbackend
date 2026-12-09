@@ -42,7 +42,7 @@ Demo login after seeding: `demo-owner@wholesaleos.local` / `demo-password-123`.
 | Pricing | `GET /pricing/resolve?customerId&productId&unitId`, `GET/POST /price-lists`, `GET/PUT /price-lists/:id/items`, `GET/PUT /customers/:id/prices` |
 | Inventory | `GET /inventory/stock`, `GET /inventory/movements`, `POST /inventory/adjustments`, `GET /warehouses` |
 | Billing | `GET/POST /invoices` (`post:true` saves+posts), `GET/PUT/DELETE /invoices/:id` (drafts), `POST /invoices/:id/post`, `POST /invoices/:id/cancel` |
-| Payments | `GET/POST /payments`, `GET /payments/:id`, `POST /payments/:id/allocate`, `POST /payments/:id/reverse` (`bounced:true` for cheques) |
+| Payments | `GET/POST /payments`, `GET /payments/:id`, `POST /payments/:id/allocate`, `POST /payments/:id/deposit`, `POST /payments/:id/clear`, `POST /payments/:id/reverse` (`bounced:true` for cheques) |
 | Ledger | `GET /customers/:id/ledger?from&to`, `GET /customers/:id/outstanding`, `POST /customers/:id/opening-balance` |
 | Reports | `GET /reports/outstanding`, `GET /dashboard/summary`, `GET /accounting/accounts`, `GET /accounting/trial-balance` |
 | Platform | `GET /health`, `GET /audit-logs` |

@@ -29,8 +29,11 @@
 
 ## Decisions taken (change if needed)
 - Posting an invoice deducts stock (simple wholesale billing). With orders/dispatch later this becomes configurable
-- Credit limit: warn, don't block
-- Cheque payments go straight to the Bank account (no separate "cheques in hand" clearing account yet)
+- No credit limits (owner decision, 2026-12-09)
+- Cheques: received → Cheques in Hand (customer's dues drop immediately) → optional Deposited → Cleared into Bank.
+  Bounce allowed until cleared; afterwards use payment reversal (owner decision, 2026-12-09)
+- Payment UI is amount-only: money reduces what the customer owes; matching to individual bills happens
+  automatically, oldest first, and is not shown as a choice (owner decision, 2026-12-09)
 - Cancelling is allowed for posted invoices; a GST credit-note flow comes with returns
 
 ## Next
