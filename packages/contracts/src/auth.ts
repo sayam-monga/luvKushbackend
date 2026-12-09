@@ -27,6 +27,11 @@ export type RefreshRequest = z.infer<typeof refreshRequest>;
 
 export interface TenantChoice { tenantId: string; name: string; slug: string; role: string }
 
+/** Business-level switches the UI needs to shape itself. */
+export interface TenantFeatures { gst: boolean }
+
+export const updateGstSettingRequest = z.object({ enabled: z.boolean() });
+
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
@@ -35,6 +40,7 @@ export interface AuthTokens {
   tenant: { id: string; name: string; slug: string };
   role: string;
   permissions: string[];
+  features: TenantFeatures;
 }
 
 /** Login returns tokens, or a tenant choice when the user belongs to several businesses. */

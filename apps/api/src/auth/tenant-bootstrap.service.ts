@@ -60,6 +60,8 @@ export class TenantBootstrapService implements OnApplicationBootstrap {
       data: [
         // Invoice posting point is a CA decision (SDD §12); default to manual until configured
         { tenantId, key: 'invoice.postingPoint', value: 'MANUAL' },
+        // GST is off by default (owner decision 2026-12-09); bills are plain item × rate totals
+        { tenantId, key: 'gst.enabled', value: false },
       ],
     });
     return roleIds;

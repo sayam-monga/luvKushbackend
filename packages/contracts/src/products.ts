@@ -26,7 +26,8 @@ export const createProductRequest = z.object({
   brandId: uuid.optional(),
   hsnCode: z.string().trim().regex(/^\d{4,8}$/).optional(),
   /** GST rate in percent, e.g. "18" */
-  taxRate: nonNegativeDecimal.refine((v) => Number(v) <= 100, 'Tax rate cannot exceed 100'),
+  /** GST rate in percent. Optional while GST is switched off; defaults to 0. */
+  taxRate: nonNegativeDecimal.refine((v) => Number(v) <= 100, 'Tax rate cannot exceed 100').default('0'),
   baseUnitId: uuid,
   baseSellingPrice: nonNegativeDecimal,
   additionalUnits: z.array(productUnitInput).default([]),

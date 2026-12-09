@@ -62,6 +62,7 @@ export class InvoicesService {
     const dueDate = input.dueDate ? toBusinessDate(input.dueDate) : addDays(invoiceDate, customer.paymentTermsDays ?? 0);
     if (dueDate < invoiceDate) throw new BadRequestException({ code: 'DUE_BEFORE_INVOICE', message: 'Due date cannot be before the invoice date' });
 
+    const gstEnabled = (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId: ctx.tenantId, key: 'gst.enabled' } } }))?.value === true;
     const lines = [];
     for (const item of input.items) {
       const product = await tx.product.findFirst({ where: { tenantId: ctx.tenantId, id: item.productId }, include: { units: true } });
@@ -74,7 +75,9 @@ export class InvoicesService {
       const priced = await this.pricing.applyRequestedPrice(tx, ctx, resolved, item.unitPrice, { type: 'invoice', id: invoiceId });
       lines.push({
         product, unit, pu, quantity: dec(item.quantity), unitPrice: dec(priced.unitPrice),
-        discountPercent: dec(item.discountPercent ?? resolved.discount), taxRate: dec(resolved.taxRate),
+        discountPercent: dec(item.discountPercent ?? resolved.discount),
+        // With GST switched off every line is taxed at 0, so totals are simply qty × rate − discount
+        taxRate: gstEnabled ? dec(resolved.taxRate) : dec(0),
         priceSource: priced.unitPrice === resolved.unitPrice ? resolved.source : 'MANUAL_OVERRIDE',
       });
     }

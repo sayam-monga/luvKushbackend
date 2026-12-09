@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, BadRequestException } from '@nestjs/common';
-import { createUserRequest, CreateUserRequest, updateUserRequest, UpdateUserRequest } from '@wholesaleos/contracts';
+import { Body, Controller, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, BadRequestException } from '@nestjs/common';
+import { createUserRequest, CreateUserRequest, updateGstSettingRequest, updateUserRequest, UpdateUserRequest } from '@wholesaleos/contracts';
 import * as argon2 from 'argon2';
 import { AuditService } from '../audit/audit.service';
 import { Ctx, RequestContext, RequirePermissions } from '../common/context';
@@ -83,5 +83,22 @@ export class RolesController {
   }
 }
 
-@Module({ controllers: [UsersController, RolesController], providers: [UsersService] })
+@Controller('settings')
+export class SettingsController {
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+
+  /** Switch GST on or off for future bills. Posted bills keep the tax they were issued with. */
+  @Put('gst') @RequirePermissions('settings.manage')
+  setGst(@Ctx() ctx: RequestContext, @Body(new ZodPipe(updateGstSettingRequest)) body: { enabled: boolean }) {
+    return this.prisma.$transaction(async (tx) => {
+      const key = { tenantId_key: { tenantId: ctx.tenantId, key: 'gst.enabled' } };
+      const before = (await tx.tenantSetting.findUnique({ where: key }))?.value === true;
+      await tx.tenantSetting.upsert({ where: key, update: { value: body.enabled }, create: { tenantId: ctx.tenantId, key: 'gst.enabled', value: body.enabled } });
+      await this.audit.record(tx, ctx, { action: 'settings.gst_changed', entityType: 'tenant_setting', entityId: 'gst.enabled', before: { enabled: before }, after: { enabled: body.enabled } });
+      return { gst: body.enabled };
+    });
+  }
+}
+
+@Module({ controllers: [UsersController, RolesController, SettingsController], providers: [UsersService] })
 export class UsersModule {}

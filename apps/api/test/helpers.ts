@@ -61,3 +61,8 @@ export async function createHandle(s: Session, sku = `HANDLE-${randomUUID().slic
   if (res.status !== 201) throw new Error(`product failed ${JSON.stringify(res.body)}`);
   return { product: res.body, pcs, box };
 }
+
+/** GST is off by default; tests that verify tax maths switch it on explicitly. */
+export async function enableGst(s: Pick<Session, 'api'>) {
+  await s.api.put('/settings/gst', { enabled: true }).expect(200);
+}

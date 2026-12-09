@@ -115,7 +115,13 @@ export class AuthService {
       tenant: { id: m.tenant.id, name: m.tenant.name, slug: m.tenant.slug },
       role: m.role.name,
       permissions: m.role.permissions.map((p) => p.permission.code).sort(),
+      features: { gst: await this.gstEnabled(tenantId) },
     };
+  }
+
+  async gstEnabled(tenantId: string) {
+    const s = await this.prisma.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: 'gst.enabled' } } });
+    return s?.value === true;
   }
 
   private async assertMembership(userId: string, tenantId: string) {

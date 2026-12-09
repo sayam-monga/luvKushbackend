@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { financialYear, today } from '../src/common/dates';
-import { addUser, apiFor, createApp, createHandle, registerTenant, Session } from './helpers';
+import { addUser, apiFor, createApp, createHandle, enableGst, registerTenant, Session } from './helpers';
 
 let app: INestApplication;
 beforeAll(async () => { app = await createApp(); });
@@ -10,8 +10,9 @@ afterAll(async () => { await app.close(); });
 
 const FY = financialYear(today());
 
-async function setup(opts: { stock?: string } = {}) {
+async function setup(opts: { stock?: string; gst?: boolean } = {}) {
   const s = await registerTenant(app);
+  if (opts.gst !== false) await enableGst(s);
   const h = await createHandle(s); // PCS ₹12, BOX(50) ₹500, GST 18%
   await s.api.post('/inventory/adjustments', { productId: h.product.id, unitId: h.pcs, operation: 'OPENING', quantity: opts.stock ?? '1000' }).expect(201);
   const cust = (await s.api.post('/customers', { name: 'Sharma Hardware', paymentTermsDays: 30 }).expect(201)).body;
@@ -157,6 +158,7 @@ describe('Billing: create bill → collect → ledger', () => {
     // Tenant has no state code: falls back to intra-state. Give the tenant one via a new tenant registration instead
     const s2res = await apiFor(app).post('/auth/register-tenant', { businessName: 'Delhi Co', slug: `delhi-${randomUUID().slice(0, 6)}`, ownerName: 'Owner', email: `d-${randomUUID().slice(0, 6)}@example.test`, password: 'correct-horse-battery', stateCode: '07' }).expect(201);
     const s2 = { ...s, api: apiFor(app, s2res.body.accessToken) };
+    await enableGst(s2);
     const h2 = await createHandle(s2 as Session);
     await s2.api.post('/inventory/adjustments', { productId: h2.product.id, unitId: h2.pcs, operation: 'OPENING', quantity: '100' }).expect(201);
     const up = (await s2.api.post('/customers', { name: 'Lucknow Traders', gstin: '09AAACL1234A1Z5' }).expect(201)).body;
@@ -364,5 +366,39 @@ describe('Dashboard receivable', () => {
   it('validation errors carry a code', async () => {
     const { s } = await setup();
     expect((await s.api.post('/customers', { name: '' }).expect(400)).body.code).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('GST switched off (default)', () => {
+  it('bills are plain qty × rate with no tax, and /auth/me says so', async () => {
+    const { s, product, box, pcs, cust } = await setup({ gst: false });
+    expect((await s.api.get('/auth/me')).body.features).toEqual({ gst: false });
+    const inv = (await bill(s, cust.id, [{ productId: product.id, unitId: box, quantity: '2' }, { productId: product.id, unitId: pcs, quantity: '3', discountPercent: '10' }]).expect(201)).body;
+    // 2 × 500 = 1000; 3 × 12 = 36 − 10% = 32.40 → 1032.40, rounded to the rupee
+    expect(inv).toMatchObject({ taxableTotal: '1032.4000', cgstTotal: '0.0000', sgstTotal: '0.0000', igstTotal: '0.0000', grandTotal: '1032.0000', roundOff: '-0.4000' });
+    expect(inv.items.every((i: { taxRate: string; cgst: string }) => i.taxRate === '0.0000' && i.cgst === '0.0000')).toBe(true);
+    const tb = (await s.api.get('/accounting/trial-balance')).body.accounts;
+    for (const code of ['2110', '2111', '2112']) expect(tb.find((a: { code: string }) => a.code === code).credit).toBe('0.0000');
+    expect((await s.api.get('/accounting/trial-balance')).body.balanced).toBe(true);
+  });
+
+  it('products can be created without a tax rate while GST is off', async () => {
+    const s = await registerTenant(app);
+    const units = (await s.api.get('/units')).body as { id: string; code: string }[];
+    const p = (await s.api.post('/products', { sku: 'NO-TAX-1', name: 'Plain Item', baseUnitId: units[0].id, baseSellingPrice: '10' }).expect(201)).body;
+    expect(p.taxRate).toBe('0.0000');
+  });
+
+  it('can be switched on later; old bills keep their tax, new bills get GST; only settings.manage may switch', async () => {
+    const { s, product, pcs, cust } = await setup({ gst: false });
+    const before = (await bill(s, cust.id, [{ productId: product.id, unitId: pcs, quantity: '10' }]).expect(201)).body;
+    expect(before.grandTotal).toBe('120.0000');
+    await enableGst(s);
+    expect((await s.api.get('/auth/me')).body.features.gst).toBe(true);
+    const after = (await bill(s, cust.id, [{ productId: product.id, unitId: pcs, quantity: '10' }]).expect(201)).body;
+    expect(after).toMatchObject({ cgstTotal: '10.8000', grandTotal: '142.0000' });
+    expect((await invoice(s, before.id)).grandTotal).toBe('120.0000'); // untouched
+    const sales = await addUser(app, s, 'SALES');
+    await sales.api.put('/settings/gst', { enabled: false }).expect(403);
   });
 });
