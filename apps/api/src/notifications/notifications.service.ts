@@ -69,7 +69,7 @@ export class NotificationsService {
 
       const devices = await this.prisma.deviceRegistration.findMany({ where: { tenantId: n.tenantId, userId: { in: recipients } }, select: { pushToken: true } });
       const messages: PushMessage[] = devices.map((d) => ({
-        to: d.pushToken, title, body, channelId, data: { type: n.event, orderId: n.order.id, number: n.order.number, urgent: n.order.isUrgent },
+        to: d.pushToken, title, body, channelId, data: { type: n.event, orderId: n.order.id, number: n.order.number, urgent: n.order.isUrgent, customerName: n.order.customerName, itemCount: n.order.itemCount },
       }));
       await this.push.send(messages);
     } catch (e) {

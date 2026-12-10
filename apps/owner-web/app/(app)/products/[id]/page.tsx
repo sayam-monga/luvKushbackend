@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { MovementsTable } from '@/components/movements-table';
 import { StockAdjustDialog } from '@/components/stock-adjust';
-import { Alert, Badge, Button, Card, CardHeader, ErrorAlert, ErrorState, Field, Input, Loading, PageHeader, Select, table } from '@/components/ui';
+import { Alert, Badge, Button, Card, CardHeader, ErrorAlert, ErrorState, Field, Input, LinkButton, Loading, PageHeader, Select, table } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { inventoryApi, productsApi } from '@/lib/api/endpoints';
 import type { Product } from '@/lib/api/types';
@@ -71,6 +71,7 @@ export default function ProductDetailPage() {
         subtitle={<span className="font-mono">{p.sku}</span>}
         actions={
           <>
+            <LinkButton href={`/products/labels?ids=${p.id}`}>Print labels</LinkButton>
             {can('product.update') && !editing && <Button onClick={() => setEditing(true)}>Edit</Button>}
             {can('inventory.adjust') && <Button variant="primary" onClick={() => setAdjusting(true)}>Adjust stock</Button>}
           </>
@@ -93,15 +94,15 @@ export default function ProductDetailPage() {
             )}
           </Card>
           <Card>
-            <CardHeader title="Units and prices" />
+            <CardHeader title={can('pricing.read') ? 'Units and prices' : 'Units'} />
             <table className={table.table}>
-              <thead className={table.thead}><tr><th className={table.th}>Unit</th><th className={table.thNum}>Base units</th><th className={table.thNum}>Price (₹)</th></tr></thead>
+              <thead className={table.thead}><tr><th className={table.th}>Unit</th><th className={table.thNum}>Base units</th>{can('pricing.read') && <th className={table.thNum}>Price (₹)</th>}</tr></thead>
               <tbody>
                 {p.units.map((u) => (
                   <tr key={u.unitId} className={table.tr}>
                     <td className={table.td}>{u.unitCode}{u.isBase && <span className="ml-2 text-xs text-zinc-500">base</span>}</td>
                     <td className={table.tdNum}>{qty(u.conversionFactor)}</td>
-                    <td className={table.tdNum}>{amount(u.sellingPrice)}</td>
+                    {can('pricing.read') && <td className={table.tdNum}>{amount(u.sellingPrice)}</td>}
                   </tr>
                 ))}
               </tbody>

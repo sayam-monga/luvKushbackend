@@ -89,6 +89,8 @@ export interface OrderView {
 export interface OrderSummary {
   id: string; number: string; status: OrderStatus; isUrgent: boolean; customerName: string;
   itemsTotal: number; itemsPicked: number; subtotal: string | null; createdAt: string; picker: string | null;
+  /** Compare with your own user id to know whether you are the packer */
+  pickerId: string | null;
 }
 
 /** Real-time event names pushed over Socket.IO (clients should refetch; events are hints, not data). */

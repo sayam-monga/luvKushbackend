@@ -182,6 +182,8 @@ export class OrdersService {
   }
 
   private assertPacking(o: Full, ctx: RequestContext) {
+    // Distinct code so apps can show "stop packing" without parsing the message
+    if (o.status === 'CANCELLED') throw new BusinessRuleException('ORDER_CANCELLED', 'This order is cancelled');
     if (o.status !== 'PICKING') throw new BusinessRuleException('ORDER_NOT_BEING_PACKED', o.status === 'PENDING' ? 'Start packing first' : `This order is ${o.status.toLowerCase()}`);
     if (o.pickerId !== ctx.userId) throw new ForbiddenException({ code: 'NOT_YOUR_ORDER', message: 'Someone else is packing this order' });
   }
@@ -319,7 +321,7 @@ export class OrdersService {
     const cn = new Map(customers.map((c) => [c.id, c.name])), pn = new Map(pickers.map((u) => [u.id, u.name]));
     const see = this.canSee(ctx);
     const items: OrderSummary[] = rows.map((o) => ({
-      id: o.id, number: o.number, status: o.status, isUrgent: o.isUrgent, customerName: cn.get(o.customerId) ?? '',
+      id: o.id, number: o.number, status: o.status, isUrgent: o.isUrgent, customerName: cn.get(o.customerId) ?? '', pickerId: o.pickerId,
       itemsTotal: o.items.length, itemsPicked: o.items.filter(isLineDone).length,
       subtotal: see ? f(o.items.reduce((s, i) => s.add(lineTotal(i)), dec(0))) : null,
       createdAt: o.createdAt.toISOString(), picker: o.pickerId ? pn.get(o.pickerId) ?? null : null,

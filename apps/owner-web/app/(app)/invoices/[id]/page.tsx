@@ -259,7 +259,12 @@ function InvoiceDetail() {
           </span>
         }
         subtitle={
-          <Link href={`/customers/${inv.customerId}`} className="hover:text-zinc-900 hover:underline">{inv.customer.name}</Link>
+          <>
+            <Link href={`/customers/${inv.customerId}`} className="hover:text-zinc-900 hover:underline">{inv.customer.name}</Link>
+            {inv.orderId && can('order.read') && (
+              <> · <Link href={`/orders/${inv.orderId}`} className="hover:text-zinc-900 hover:underline">From order</Link></>
+            )}
+          </>
         }
         actions={
           <>

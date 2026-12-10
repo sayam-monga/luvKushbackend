@@ -16,13 +16,14 @@ import {
   Money, PageHeader, Pagination, Tabs, Textarea,
 } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
-import { customersApi, invoicesApi, paymentsApi } from '@/lib/api/endpoints';
+import { customersApi, invoicesApi, ordersApi, paymentsApi } from '@/lib/api/endpoints';
+import { OrderTable } from '@/components/order-table';
 import type { Customer } from '@/lib/api/types';
 import { useAuth, useFeatures } from '@/lib/auth';
 import { todayIso } from '@/lib/format';
 
-type Tab = 'overview' | 'ledger' | 'outstanding' | 'invoices' | 'payments';
-const TABS: Tab[] = ['overview', 'ledger', 'outstanding', 'invoices', 'payments'];
+type Tab = 'overview' | 'ledger' | 'outstanding' | 'orders' | 'invoices' | 'payments';
+const TABS: Tab[] = ['overview', 'ledger', 'outstanding', 'orders', 'invoices', 'payments'];
 // Customer sub-lists show recent documents; 25 is one comfortable screen
 const SUBLIST_PAGE_SIZE = 25;
 
@@ -72,6 +73,24 @@ function InvoicesTab({ customerId }: { customerId: string }) {
           <Pagination page={page} pageSize={SUBLIST_PAGE_SIZE} total={q.data!.total} onPage={setPage} />
         </>
       ) : <EmptyState title="No bills for this customer yet" />}
+    </Card>
+  );
+}
+
+function OrdersTab({ customerId }: { customerId: string }) {
+  const [page, setPage] = useState(1);
+  const q = useQuery({
+    queryKey: ['orders', 'list', { customerId, page }],
+    queryFn: () => ordersApi.list({ customerId, page, pageSize: SUBLIST_PAGE_SIZE }),
+  });
+  return (
+    <Card>
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.data!.items.length ? (
+        <>
+          <OrderTable items={q.data!.items} showCustomer={false} />
+          <Pagination page={page} pageSize={SUBLIST_PAGE_SIZE} total={q.data!.total} onPage={setPage} />
+        </>
+      ) : <EmptyState title="No orders for this customer yet" />}
     </Card>
   );
 }
@@ -182,6 +201,7 @@ function CustomerDetail() {
           <>
             {can('accounting.manage') && <Button onClick={() => setObOpen(true)}>Set opening balance</Button>}
             {can('payment.create') && <LinkButton href={`/payments/new?customerId=${c.id}`}>Record payment</LinkButton>}
+            {can('order.create') && <LinkButton href={`/orders/new?customerId=${c.id}`}>New order</LinkButton>}
             {can('invoice.create') && <LinkButton href={`/invoices/new?customerId=${c.id}`} variant="primary">New bill</LinkButton>}
           </>
         }
@@ -217,6 +237,7 @@ function CustomerDetail() {
         tabs={[
           { value: 'ledger', label: 'Ledger' },
           { value: 'outstanding', label: 'Outstanding', count: oq.data?.openInvoices.length },
+          ...(can('order.read') ? [{ value: 'orders' as Tab, label: 'Orders' }] : []),
           { value: 'invoices', label: 'Bills' },
           { value: 'payments', label: 'Payments' },
           { value: 'overview', label: 'Details' },
@@ -237,6 +258,7 @@ function CustomerDetail() {
       )}
       {tab === 'ledger' && <CustomerLedgerView customer={c} />}
       {tab === 'outstanding' && <OutstandingTab customerId={c.id} />}
+      {tab === 'orders' && <OrdersTab customerId={c.id} />}
       {tab === 'invoices' && <InvoicesTab customerId={c.id} />}
       {tab === 'payments' && <PaymentsTab customerId={c.id} />}
 

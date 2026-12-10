@@ -3,22 +3,26 @@
 import type { Permission } from '@wholesaleos/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Banknote, BarChart3, Ruler, UserCog, ChevronsUpDown, Settings, FileText, LayoutGrid, LogOut, Menu, Package, ScrollText, Users, Warehouse, type LucideIcon,
+  Banknote, BarChart3, Bell, BellOff, ClipboardList, Ruler, UserCog, ChevronsUpDown, Settings, FileText, LayoutGrid, LogOut, Menu, Package, QrCode,
+  ScrollText, Users, Warehouse, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth';
+import { useRealtime } from '@/lib/realtime';
+import { NotificationBell } from './notification-bell';
 import { cn, Loading } from './ui';
 
-interface NavItem { href: string; label: string; icon: LucideIcon; perm?: Permission; exact?: boolean }
+interface NavItem { href: string; label: string; icon: LucideIcon; perm?: Permission }
 const NAV: { section?: string; items: NavItem[] }[] = [
   { items: [{ href: '/dashboard', label: 'Dashboard', icon: LayoutGrid }] },
   {
     section: 'Sales',
     items: [
+      { href: '/orders', label: 'Orders', icon: ClipboardList, perm: 'order.read' },
       { href: '/invoices', label: 'Bills', icon: FileText, perm: 'invoice.read' },
-      { href: '/payments', label: 'Payments', icon: Banknote, perm: 'payment.read', exact: true },
+      { href: '/payments', label: 'Payments', icon: Banknote, perm: 'payment.read' },
       { href: '/payments/cheques', label: 'Cheques in hand', icon: ScrollText, perm: 'payment.read' },
       { href: '/customers', label: 'Customers', icon: Users, perm: 'customer.read' },
       { href: '/reports/outstanding', label: 'Outstanding', icon: BarChart3, perm: 'report.read' },
@@ -28,6 +32,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     section: 'Inventory',
     items: [
       { href: '/products', label: 'Products', icon: Package, perm: 'product.read' },
+      { href: '/products/labels', label: 'QR labels', icon: QrCode, perm: 'product.read' },
       { href: '/stock', label: 'Stock', icon: Warehouse, perm: 'inventory.read' },
       { href: '/units', label: 'Units', icon: Ruler, perm: 'product.read' },
     ],
@@ -41,15 +46,18 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   },
 ];
 
+const ALL_HREFS = NAV.flatMap((g) => g.items.map((i) => i.href));
+const matches = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
+
+/** The most specific item wins: /payments/cheques lights "Cheques in hand", /payments/new lights "Payments". */
 function isActive(pathname: string, item: NavItem) {
-  if (pathname === item.href) return true;
-  if (!pathname.startsWith(`${item.href}/`)) return false;
-  // /payments/cheques has its own item; /payments/new and /payments/:id still light up Payments
-  return !(item.exact && pathname.startsWith('/payments/cheques'));
+  if (!matches(pathname, item.href)) return false;
+  return !ALL_HREFS.some((h) => h.length > item.href.length && matches(pathname, h));
 }
 
 function UserMenu() {
-  const { session, signOut } = useAuth();
+  const { session, signOut, can } = useAuth();
+  const { soundOn, setSoundOn } = useRealtime();
   const qc = useQueryClient();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -78,6 +86,19 @@ function UserMenu() {
       {open && (
         <div role="menu" className="absolute bottom-full left-0 right-0 mb-1 rounded-md border border-zinc-200 bg-white py-1 shadow-pop">
           <div className="px-3 py-1.5 text-[12px] text-zinc-500">{session.role.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())}</div>
+          {can('order.read') && (
+            <button
+              role="menuitemcheckbox"
+              aria-checked={soundOn}
+              type="button"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
+              onClick={() => setSoundOn(!soundOn)}
+            >
+              {soundOn ? <Bell className="h-4 w-4 text-zinc-500" strokeWidth={1.75} aria-hidden /> : <BellOff className="h-4 w-4 text-zinc-500" strokeWidth={1.75} aria-hidden />}
+              <span className="flex-1">Alert sound</span>
+              <span className="text-[12px] text-zinc-500">{soundOn ? 'On' : 'Off'}</span>
+            </button>
+          )}
           <button
             role="menuitem"
             type="button"
@@ -102,11 +123,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { can, session } = useAuth();
   return (
     <div className="flex h-full flex-col border-r border-zinc-200 bg-white">
-      <div className="flex h-14 items-center border-b border-zinc-200 px-4">
+      <div className="flex h-14 items-center justify-between gap-2 border-b border-zinc-200 pl-4 pr-2">
         <div className="min-w-0">
           <div className="text-[14px] font-semibold tracking-[-0.01em] text-zinc-900">WholesaleOS</div>
           <div className="truncate text-[12px] text-zinc-500">{session?.tenant.name}</div>
         </div>
+        {can('order.read') && <NotificationBell />}
       </div>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label="Main">
         {NAV.map((group, gi) => {
@@ -149,7 +171,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { ready, isAuthenticated, refreshMe } = useAuth();
+  const { ready, isAuthenticated, refreshMe, can } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [drawer, setDrawer] = useState(false);
@@ -186,7 +208,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <button type="button" onClick={() => setDrawer(true)} className="rounded-md p-1.5 text-zinc-600 hover:bg-zinc-100" aria-label="Open menu">
           <Menu className="h-5 w-5" strokeWidth={1.75} />
         </button>
-        <span className="text-[14px] font-semibold">WholesaleOS</span>
+        <span className="flex-1 text-[14px] font-semibold">WholesaleOS</span>
+        {can('order.read') && <NotificationBell align="right" />}
       </header>
       <main className="px-4 py-6 lg:px-8">{children}</main>
     </div>

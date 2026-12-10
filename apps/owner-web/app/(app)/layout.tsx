@@ -1,5 +1,10 @@
 import { AppShell } from '@/components/app-shell';
+import { RealtimeProvider } from '@/lib/realtime';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+  return (
+    <RealtimeProvider>
+      <AppShell>{children}</AppShell>
+    </RealtimeProvider>
+  );
 }

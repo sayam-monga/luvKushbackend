@@ -9,3 +9,4 @@ coverage/
 .Codex/gitignore/
 .next/
 apps/owner-web/screenshots/
+apps/*/screenshots/

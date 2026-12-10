@@ -5,14 +5,28 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { InvoiceStatusBadge, PaymentStateBadge, PaymentStatusBadge } from '@/components/status';
 import { Card, CardHeader, EmptyState, ErrorState, LinkButton, Loading, Money, PageHeader, Stat, table } from '@/components/ui';
-import { reportsApi } from '@/lib/api/endpoints';
+import { ordersApi, reportsApi } from '@/lib/api/endpoints';
 import { useAuth } from '@/lib/auth';
 import { date, METHOD_LABELS, money } from '@/lib/format';
+
+/** Warehouse queue counts. pageSize 1 because only the totals are needed. */
+function OrderTiles() {
+  const pack = useQuery({ queryKey: ['orders', 'count', 'PENDING,PICKING'], queryFn: () => ordersApi.list({ statuses: 'PENDING,PICKING', pageSize: 1 }) });
+  const ready = useQuery({ queryKey: ['orders', 'count', 'READY'], queryFn: () => ordersApi.list({ statuses: 'READY', pageSize: 1 }) });
+  const n = (v: number | undefined) => (v === undefined ? '…' : v);
+  return (
+    <>
+      <Stat label="Orders to pack" value={n(pack.data?.total)} sub="Waiting in the warehouse" href="/orders?tab=pack" />
+      <Stat label="Ready to bill" value={n(ready.data?.total)} sub="Packed, no bill yet" href="/orders?tab=ready" />
+    </>
+  );
+}
 
 export default function DashboardPage() {
   const { can } = useAuth();
   const router = useRouter();
   const canReport = can('report.read');
+  const canOrders = can('order.read');
   const q = useQuery({ queryKey: ['dashboard'], queryFn: reportsApi.dashboard, enabled: canReport });
   const d = q.data;
 
@@ -24,20 +38,24 @@ export default function DashboardPage() {
           <>
             {can('customer.create') && <LinkButton href="/customers?new=1">New customer</LinkButton>}
             {can('payment.create') && <LinkButton href="/payments/new">Record payment</LinkButton>}
+            {can('order.create') && <LinkButton href="/orders/new">New order</LinkButton>}
             {can('invoice.create') && <LinkButton href="/invoices/new" variant="primary">New bill</LinkButton>}
           </>
         }
       />
 
       {!canReport ? (
-        <Card><EmptyState title="Business summaries need the reports permission." /></Card>
+        canOrders ? (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5"><OrderTiles /></div>
+        ) : <Card><EmptyState title="Business summaries need the reports permission." /></Card>
       ) : q.isLoading ? (
         <Loading />
       ) : q.isError ? (
         <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
       ) : d ? (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className={canOrders ? 'grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5' : 'grid grid-cols-2 gap-3 lg:grid-cols-4'}>
+            {canOrders && <OrderTiles />}
             <Stat label="Total receivable" value={money(d.totalReceivable)} href="/reports/outstanding" sub="Across all customers" />
             <Stat
               label="Overdue"

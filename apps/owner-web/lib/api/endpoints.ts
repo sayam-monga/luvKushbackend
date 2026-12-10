@@ -5,8 +5,12 @@ import type {
   CreateProductRequest,
   CustomerLedger,
   CustomerOutstanding,
+  CreateOrderRequest,
   Invoice,
   InvoiceSummary,
+  OrderStatus,
+  OrderSummary,
+  OrderView,
   LoginRequest,
   LoginResponse,
   OutstandingReportRow,
@@ -130,6 +134,47 @@ export const paymentsApi = {
   reverse: (id: string, body: { reason: string; bounced: boolean }) => api.post<PaymentRecord>(`/payments/${id}/reverse`, body),
   deposit: (id: string, date?: string) => api.post<PaymentRecord>(`/payments/${id}/deposit`, date ? { date } : {}),
   clear: (id: string, date?: string) => api.post<PaymentRecord>(`/payments/${id}/clear`, date ? { date } : {}),
+};
+
+export interface OrderListParams {
+  statuses?: string;
+  status?: OrderStatus;
+  customerId?: string;
+  search?: string;
+  mine?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ScanResult { order: OrderView; matched: { itemId: string; sku: string; description: string } }
+
+export const ordersApi = {
+  list: (q: OrderListParams) => api.get<Paginated<OrderSummary>>('/orders', { ...q }),
+  get: (id: string) => api.get<OrderView>(`/orders/${id}`),
+  create: (body: CreateOrderRequest, idempotencyKey: string) => api.post<OrderView>('/orders', body, { idempotencyKey }),
+  cancel: (id: string, reason: string) => api.post<OrderView>(`/orders/${id}/cancel`, { reason }),
+  start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
+  /** Not in contracts yet: the API answers a scan with the updated order plus the line it counted. */
+  scan: (id: string, code: string) => api.post<ScanResult>(`/orders/${id}/scan`, { code }),
+  setPicked: (id: string, itemId: string, quantity: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity }),
+  short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),
+  ready: (id: string) => api.post<OrderView>(`/orders/${id}/ready`),
+  invoice: (id: string, post: boolean) => api.post<Invoice>(`/orders/${id}/invoice`, { post }),
+};
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: { orderId?: string; number?: string } | null;
+  readAt: string | null;
+  createdAt: string;
+}
+export const notificationsApi = {
+  list: (q: { page?: number; pageSize?: number } = {}) => api.get<Paginated<AppNotification> & { unread: number }>('/notifications', q),
+  read: (id: string) => api.post<void>(`/notifications/${id}/read`),
+  readAll: () => api.post<void>('/notifications/read-all'),
 };
 
 export const settingsApi = {
