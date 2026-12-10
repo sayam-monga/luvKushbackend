@@ -1,0 +1,6 @@
+# Caddy obtains and renews the TLS certificate for API_DOMAIN automatically.
+# Websocket upgrades (Socket.IO) pass through reverse_proxy without extra config.
+{$API_DOMAIN} {
+	encode gzip
+	reverse_proxy api:4000
+}

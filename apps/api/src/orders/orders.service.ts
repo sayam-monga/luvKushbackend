@@ -208,6 +208,7 @@ export class OrdersService {
       await tx.orderItem.update({ where: { id: target.id }, data: { pickedQuantity: picked, ...(picked.greaterThanOrEqualTo(target.quantity) ? { isShort: false, shortReason: null } : {}) } });
       return { updated: await this.load(tx, ctx.tenantId, id), item: target };
     });
+    await this.announce(ctx.tenantId, 'order.updated', updated, ctx); // progress hint for other screens; no inbox entry or push
     return { order: await this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx)), matched: { itemId: item.id, sku: item.sku, description: item.description } };
   }
 
@@ -223,6 +224,7 @@ export class OrdersService {
       await tx.orderItem.update({ where: { id: itemId }, data: { pickedQuantity: q, ...(q.greaterThanOrEqualTo(item.quantity) ? { isShort: false, shortReason: null } : {}) } });
       return this.load(tx, ctx.tenantId, id);
     });
+    await this.announce(ctx.tenantId, 'order.updated', updated, ctx);
     return this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx));
   }
 
@@ -237,6 +239,7 @@ export class OrdersService {
       await this.event(tx, o, ctx.tenantId, 'shortage', ctx.userId, { sku: item.sku, ordered: f(item.quantity), packed: f(item.pickedQuantity), reason });
       return this.load(tx, ctx.tenantId, id);
     });
+    await this.announce(ctx.tenantId, 'order.updated', updated, ctx);
     return this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx));
   }
 

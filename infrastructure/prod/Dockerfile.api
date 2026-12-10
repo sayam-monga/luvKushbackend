@@ -1,0 +1,20 @@
+# Build context is the repo root: docker build -f infrastructure/prod/Dockerfile.api .
+FROM node:22-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN corepack enable
+WORKDIR /repo
+
+FROM base AS build
+COPY . .
+# Only the API and the contracts it depends on; mobile and web apps are not needed here
+RUN pnpm install --frozen-lockfile --filter @wholesaleos/api...
+RUN pnpm --filter @wholesaleos/contracts build && pnpm --filter @wholesaleos/api build
+
+FROM base AS run
+ENV NODE_ENV=production
+COPY --from=build /repo /repo
+WORKDIR /repo/apps/api
+USER node
+EXPOSE 4000
+# Migrations run before the server starts; a failed migration stops the container instead of serving a half-migrated schema
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main.js"]

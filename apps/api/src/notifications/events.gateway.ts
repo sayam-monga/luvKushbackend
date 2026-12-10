@@ -19,7 +19,8 @@ export const rooms = {
  * Events are hints to refetch; the REST API stays the source of truth, and
  * everything is emitted only after the database transaction has committed.
  */
-@WebSocketGateway({ cors: { origin: true } })
+// Same allowed origins as the REST API; mobile apps send no Origin header and are unaffected
+@WebSocketGateway({ cors: { origin: (process.env.CORS_ORIGINS ?? 'http://localhost:3000').split(','), credentials: true } })
 export class EventsGateway implements OnGatewayConnection {
   private readonly logger = new Logger('Realtime');
   @WebSocketServer() server!: Server;
