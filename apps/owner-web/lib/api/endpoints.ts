@@ -92,6 +92,7 @@ export const productsApi = {
   create: (body: CreateProductRequest) => api.post<Product>('/products', body),
   update: (id: string, body: UpdateProductRequest) => api.patch<Product>(`/products/${id}`, body),
   units: () => api.get<Unit[]>('/units'),
+  createUnit: (body: { code: string; name: string }) => api.post<Unit>('/units', body),
   categories: () => api.get<Category[]>('/categories'),
   brands: () => api.get<Brand[]>('/brands'),
 };

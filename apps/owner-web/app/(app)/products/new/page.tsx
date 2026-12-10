@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { createProductRequest } from '@wholesaleos/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
@@ -78,7 +79,7 @@ export default function NewProductPage() {
         </Card>
 
         <Card className="space-y-4 p-5">
-          <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">Units and prices</div>
+          <div className="flex items-baseline justify-between"><div className="text-xs font-medium uppercase tracking-wide text-zinc-500">Units and prices</div><Link href="/units" className="text-[12px] text-brand-700 hover:underline">Need another unit? Add one</Link></div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Base unit" required error={errors.baseUnitId} hint="Stock is counted in this unit">
               <Select value={v.baseUnitId} onChange={set('baseUnitId')}><option value="">Choose</option>{units.data?.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.code})</option>)}</Select>
