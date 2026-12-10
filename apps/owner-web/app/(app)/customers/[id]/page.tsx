@@ -18,7 +18,7 @@ import {
 import { ApiError } from '@/lib/api/client';
 import { customersApi, invoicesApi, paymentsApi } from '@/lib/api/endpoints';
 import type { Customer } from '@/lib/api/types';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { todayIso } from '@/lib/format';
 
 type Tab = 'overview' | 'ledger' | 'outstanding' | 'invoices' | 'payments';
@@ -156,6 +156,7 @@ function CustomerDetail() {
   const router = useRouter();
   const params = useSearchParams();
   const { can } = useAuth();
+  const { gst } = useFeatures();
   const tabParam = params.get('tab') as Tab | null;
   const tab: Tab = tabParam && TABS.includes(tabParam) ? tabParam : 'ledger';
   const [obOpen, setObOpen] = useState(false);
@@ -176,7 +177,7 @@ function CustomerDetail() {
       <PageHeader
         back={{ href: '/customers', label: 'Customers' }}
         title={<span className="flex items-center gap-2">{c.name}{!c.isActive && <Badge>Inactive</Badge>}</span>}
-        subtitle={[c.code, c.phone, c.gstin ? `GSTIN ${c.gstin}` : null].filter(Boolean).join(' · ')}
+        subtitle={[c.code, c.phone, gst && c.gstin ? `GSTIN ${c.gstin}` : null].filter(Boolean).join(' · ')}
         actions={
           <>
             {can('accounting.manage') && <Button onClick={() => setObOpen(true)}>Set opening balance</Button>}

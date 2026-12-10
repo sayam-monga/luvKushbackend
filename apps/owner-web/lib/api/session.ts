@@ -1,4 +1,4 @@
-import type { AuthTokens } from '@wholesaleos/contracts';
+import type { AuthTokens, TenantFeatures } from '@wholesaleos/contracts';
 
 /**
  * Token + session persistence.
@@ -15,6 +15,8 @@ export interface StoredSession {
   tenant: AuthTokens['tenant'];
   role: string;
   permissions: string[];
+  /** Optional: sessions saved before feature flags existed lack it (treated as all off) */
+  features?: TenantFeatures;
 }
 
 const hasStorage = () => typeof window !== 'undefined' && !!window.localStorage;
@@ -40,7 +42,7 @@ export const sessionStore = {
     if (!hasStorage()) return;
     localStorage.setItem(ACCESS_KEY, t.accessToken);
     localStorage.setItem(REFRESH_KEY, t.refreshToken);
-    this.saveSession({ user: t.user, tenant: t.tenant, role: t.role, permissions: t.permissions });
+    this.saveSession({ user: t.user, tenant: t.tenant, role: t.role, permissions: t.permissions, features: t.features });
   },
   saveSession(s: StoredSession) {
     if (!hasStorage()) return;

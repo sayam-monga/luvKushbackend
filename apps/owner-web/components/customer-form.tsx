@@ -8,6 +8,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError } from '@/lib/api/client';
 import { customersApi } from '@/lib/api/endpoints';
+import { useFeatures } from '@/lib/auth';
 import type { Customer } from '@/lib/api/types';
 import { Alert, Button, ErrorAlert, Field, Input, Select } from './ui';
 
@@ -38,19 +39,19 @@ const formSchema = z.object({
 });
 type FormValues = z.infer<typeof formSchema>;
 
-function toRequest(v: FormValues) {
+function toRequest(v: FormValues, gst: boolean) {
   const hasAddress = !!(v.line1 || v.city || v.state);
   return blankToUndefined({
     name: v.name,
     code: v.code,
     phone: v.phone,
     email: v.email,
-    gstin: v.gstin,
+    gstin: gst ? v.gstin : undefined,
     categoryId: v.categoryId,
     paymentTermsDays: v.paymentTermsDays ? Number(v.paymentTermsDays) : undefined,
     // GSTIN's first two digits are the state code; default to it so intra/inter-state GST is right
     addresses: hasAddress
-      ? [{ type: 'BILLING', line1: v.line1 ?? '', line2: v.line2, city: v.city ?? '', state: v.state ?? '', stateCode: v.stateCode || v.gstin?.slice(0, 2), pincode: v.pincode }]
+      ? [{ type: 'BILLING', line1: v.line1 ?? '', line2: v.line2, city: v.city ?? '', state: v.state ?? '', stateCode: v.stateCode || (gst ? v.gstin?.slice(0, 2) : undefined), pincode: v.pincode }]
       : [],
   }) as Record<string, unknown>;
 }
@@ -70,6 +71,7 @@ export function CustomerForm({
 }: { customer?: Customer; onSaved: (c: Customer) => void; onCancel?: () => void }) {
   const qc = useQueryClient();
   const isEdit = !!customer;
+  const { gst } = useFeatures();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [stale, setStale] = useState(false);
   const cats = useQuery({ queryKey: ['customer-categories'], queryFn: customersApi.categories });
@@ -88,7 +90,7 @@ export function CustomerForm({
 
   const save = useMutation({
     mutationFn: async (v: FormValues) => {
-      const raw = toRequest(v);
+      const raw = toRequest(v, gst);
       if (isEdit) {
         const { addresses: _a, code: _c, ...rest } = raw;
         // updateCustomerRequest has no nullable fields, so a cleared input is omitted and the stored value stays (contract gap)
@@ -146,9 +148,11 @@ export function CustomerForm({
         <Field label="Phone" error={err('phone')} htmlFor="c-phone">
           <Input id="c-phone" type="tel" inputMode="tel" {...r('phone')} />
         </Field>
-        <Field label="GSTIN" error={err('gstin')} hint="15 characters" htmlFor="c-gstin">
-          <Input id="c-gstin" {...r('gstin')} className="uppercase" maxLength={15} />
-        </Field>
+        {gst && (
+          <Field label="GSTIN" error={err('gstin')} hint="15 characters" htmlFor="c-gstin">
+            <Input id="c-gstin" {...r('gstin')} className="uppercase" maxLength={15} />
+          </Field>
+        )}
         <Field label="Email" error={err('email')} htmlFor="c-email">
           <Input id="c-email" type="email" {...r('email')} />
         </Field>

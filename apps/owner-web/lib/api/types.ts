@@ -86,6 +86,7 @@ export interface StockMovement {
 }
 
 export interface MeResponse {
+  features: import('@wholesaleos/contracts').TenantFeatures;
   user: { id: string; name: string; email: string };
   tenant: { id: string; name: string; slug: string };
   role: string;

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { customersApi } from '@/lib/api/endpoints';
 import type { Customer } from '@/lib/api/types';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { amount, date, money, todayIso } from '@/lib/format';
 import { Button, Card, EmptyState, ErrorState, Field, Input, Loading, table } from './ui';
 
@@ -39,6 +39,7 @@ function docHref(e: LedgerEntry) {
 
 export function CustomerLedgerView({ customer }: { customer: Customer }) {
   const { session } = useAuth();
+  const { gst } = useFeatures();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const q = useQuery({
@@ -74,7 +75,7 @@ export function CustomerLedgerView({ customer }: { customer: Customer }) {
         <div className="mt-2 border-t border-zinc-300 pt-2 text-xs">
           <div className="font-semibold">{customer.name} ({customer.code})</div>
           {billing && <div>{[billing.line1, billing.line2, billing.city, billing.state, billing.pincode].filter(Boolean).join(', ')}</div>}
-          {customer.gstin && <div>GSTIN: {customer.gstin}</div>}
+          {gst && customer.gstin && <div>GSTIN: {customer.gstin}</div>}
           {customer.phone && <div>Phone: {customer.phone}</div>}
         </div>
       </div>

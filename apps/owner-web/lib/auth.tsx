@@ -1,6 +1,6 @@
 'use client';
 
-import type { AuthTokens, Permission } from '@wholesaleos/contracts';
+import type { AuthTokens, Permission, TenantFeatures } from '@wholesaleos/contracts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { authApi } from './api/endpoints';
 import { sessionStore, type StoredSession } from './api/session';
@@ -12,6 +12,7 @@ interface AuthState {
   session: StoredSession | null;
   isAuthenticated: boolean;
   can: (p: Permission | Permission[]) => boolean;
+  features: TenantFeatures;
   signIn: (tokens: AuthTokens) => void;
   signOut: () => Promise<void>;
   refreshMe: () => Promise<void>;
@@ -52,7 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshMe = useCallback(async () => {
     const me = await authApi.me();
-    sessionStore.saveSession({ user: me.user, tenant: me.tenant, role: me.role, permissions: me.permissions });
+    sessionStore.saveSession({ user: me.user, tenant: me.tenant, role: me.role, permissions: me.permissions, features: me.features });
   }, []);
 
   const value = useMemo<AuthState>(
@@ -61,6 +62,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       isAuthenticated: hasToken && !!session,
       can: (p) => hasPermission(session?.permissions, p),
+      // GST is off unless the server says otherwise (tenant default)
+      features: { gst: session?.features?.gst === true },
       signIn,
       signOut,
       refreshMe,
@@ -75,4 +78,9 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
+}
+
+/** Tenant feature switches (from login / GET /auth/me). Shapes the UI only; the server applies the rules. */
+export function useFeatures(): TenantFeatures {
+  return useAuth().features;
 }

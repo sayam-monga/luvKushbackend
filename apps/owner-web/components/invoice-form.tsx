@@ -8,7 +8,7 @@ import { useFieldArray, useForm, useWatch, type Control, type UseFormSetValue } 
 import { ApiError, errorMessage } from '@/lib/api/client';
 import { customersApi, invoicesApi, pricingApi, productsApi, type CreateInvoiceBody } from '@/lib/api/endpoints';
 import type { Customer, Product } from '@/lib/api/types';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { money, todayIso } from '@/lib/format';
 import { useIdempotencyKey } from '@/lib/use-idempotency-key';
 import { BalanceText } from './balance';
@@ -45,17 +45,18 @@ const DECIMAL = /^\d+(\.\d{1,4})?$/;
 const sameNumber = (a: string | null, b: string | null) => a !== null && b !== null && Number(a) === Number(b);
 
 /** Client-side estimate only. The server computes the real figures (rounding, GST split, round-off). */
-function estimateLine(l: LineValues) {
+function estimateLine(l: LineValues, gst: boolean) {
   const q = Number(l.quantity) || 0;
   const p = Number(l.unitPrice) || 0;
   const d = Number(l.discountPercent) || 0;
   const taxable = q * p * (1 - d / 100);
-  const tax = (taxable * (Number(l.taxRate) || 0)) / 100;
+  // With GST off the server taxes every line at 0
+  const tax = gst ? (taxable * (Number(l.taxRate) || 0)) / 100 : 0;
   return { taxable, tax, total: taxable + tax };
 }
 
 function LineRow({
-  index, control, setValue, customerId, onRemove, onEnter, productRef, canOverride, lineError,
+  index, control, setValue, customerId, onRemove, onEnter, productRef, canOverride, gst, lineError,
 }: {
   index: number;
   control: Control<FormValues>;
@@ -65,6 +66,7 @@ function LineRow({
   onEnter: () => void;
   productRef: (el: HTMLInputElement | null) => void;
   canOverride: boolean;
+  gst: boolean;
   lineError?: string;
 }) {
   const line = useWatch({ control, name: `lines.${index}` });
@@ -100,9 +102,11 @@ function LineRow({
     }
   };
 
-  const est = estimateLine(line);
-  const overridden = !!product && line.priceEdited && line.resolvedPrice !== null &&
-    (!sameNumber(line.unitPrice, line.resolvedPrice) || !sameNumber(line.discountPercent, line.resolvedDiscount));
+  const est = estimateLine(line, gst);
+  const edited = !!product && line.priceEdited && line.resolvedPrice !== null;
+  const rateChanged = edited && !sameNumber(line.unitPrice, line.resolvedPrice);
+  const discChanged = edited && !sameNumber(line.discountPercent || '0', line.resolvedDiscount);
+  const overridden = rateChanged || discChanged;
 
   return (
     <tr className="border-b border-zinc-100 align-top">
@@ -124,7 +128,7 @@ function LineRow({
         />
         {product && (
           <div className="mt-0.5 text-[11px] text-zinc-500">
-            {product.sku}{product.hsnCode ? ` · HSN ${product.hsnCode}` : ''} · GST {Number(product.taxRate)}%
+            {product.sku}{gst && product.hsnCode ? ` · HSN ${product.hsnCode}` : ''}{gst ? ` · GST ${Number(product.taxRate)}%` : ''}
           </div>
         )}
         {lineError && <div className="mt-0.5 text-[11px] text-red-600">{lineError}</div>}
@@ -164,7 +168,7 @@ function LineRow({
         <Input
           inputMode="decimal"
           aria-label={`Rate line ${index + 1}`}
-          className={cn('text-right tabular-nums', overridden && 'border-amber-400 bg-amber-50')}
+          className={cn('text-right tabular-nums', rateChanged && 'border-amber-400 bg-amber-50')}
           value={line.unitPrice}
           disabled={!product}
           onChange={(e) => {
@@ -174,8 +178,8 @@ function LineRow({
           onKeyDown={onKey}
         />
         {overridden ? (
-          <div className="mt-0.5 text-[11px] text-amber-700">
-            Manual. List {money(line.resolvedPrice)}{!canOverride && ', may need approval'}
+          <div className="mt-0.5 whitespace-nowrap text-[11px] text-amber-700" title={canOverride ? undefined : 'Changing the list price may need approval'}>
+            {rateChanged ? `List ${money(line.resolvedPrice)}` : `List disc ${Number(line.resolvedDiscount ?? 0)}%`}
           </div>
         ) : priceQ.data && priceQ.data.source !== 'DEFAULT' ? (
           <div className="mt-0.5 text-[11px] text-zinc-500">Customer price</div>
@@ -185,7 +189,7 @@ function LineRow({
         <Input
           inputMode="decimal"
           aria-label={`Discount percent line ${index + 1}`}
-          className="text-right tabular-nums"
+          className={cn('text-right tabular-nums', discChanged && 'border-amber-400 bg-amber-50')}
           value={line.discountPercent}
           disabled={!product}
           onChange={(e) => {
@@ -240,6 +244,7 @@ export function InvoiceForm({
   const router = useRouter();
   const qc = useQueryClient();
   const { can } = useAuth();
+  const { gst } = useFeatures();
   const isEdit = !!invoice;
   const idem = useIdempotencyKey();
   const productRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -277,12 +282,12 @@ export function InvoiceForm({
     let taxable = 0, tax = 0;
     for (const l of lines) {
       if (!l.product) continue;
-      const e = estimateLine(l);
+      const e = estimateLine(l, gst);
       taxable += e.taxable;
       tax += e.tax;
     }
     return { taxable, tax, total: taxable + tax, count: lines.filter((l) => l.product).length };
-  }, [lines]);
+  }, [lines, gst]);
 
   const addLineAndFocus = () => {
     const ls = getValues('lines');
@@ -432,7 +437,7 @@ export function InvoiceForm({
         </div>
         {customer && (
           <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-zinc-100 bg-zinc-50 px-4 py-2 text-xs text-zinc-600">
-            {customer.gstin ? <span>GSTIN <span className="font-mono">{customer.gstin}</span></span> : <span>Unregistered (B2C)</span>}
+            {gst && (customer.gstin ? <span>GSTIN <span className="font-mono">{customer.gstin}</span></span> : <span>Unregistered (B2C)</span>)}
             {outstanding.data && <BalanceText balance={outstanding.data.balance} />}
             {outstanding.data && Number(outstanding.data.overdueAmount) > 0 && <span className="text-red-700">Overdue <Money value={outstanding.data.overdueAmount} className="font-semibold" /></span>}
           </div>
@@ -479,6 +484,7 @@ export function InvoiceForm({
                   setValue={setValue}
                   customerId={customer?.id}
                   canOverride={can('pricing.override')}
+                  gst={gst}
                   lineError={lineErrors[i]}
                   productRef={(el) => { productRefs.current[i] = el; }}
                   onEnter={addLineAndFocus}
@@ -497,12 +503,18 @@ export function InvoiceForm({
             <p className="text-[11px] text-zinc-500">Enter on qty, rate or discount adds a row. Ctrl+Enter saves and posts.</p>
           </div>
           <div className="min-w-[16rem] text-sm">
-            <div className="flex justify-between gap-6 py-0.5 text-zinc-600"><span>Taxable value</span><Money value={String(estimate.taxable)} /></div>
-            <div className="flex justify-between gap-6 py-0.5 text-zinc-600"><span>GST</span><Money value={String(estimate.tax)} /></div>
-            <div className="mt-1 flex justify-between gap-6 border-t border-zinc-200 pt-1.5 text-base font-semibold">
-              <span>Estimated total</span><Money value={String(estimate.total)} />
+            {gst && (
+              <>
+                <div className="flex justify-between gap-6 py-0.5 text-zinc-600"><span>Taxable value</span><Money value={String(estimate.taxable)} /></div>
+                <div className="flex justify-between gap-6 py-0.5 text-zinc-600"><span>GST</span><Money value={String(estimate.tax)} /></div>
+              </>
+            )}
+            <div className={cn('flex justify-between gap-6 text-base font-semibold', gst && 'mt-1 border-t border-zinc-200 pt-1.5')}>
+              <span>Total</span><Money value={String(estimate.total)} />
             </div>
-            <p className="mt-1 text-right text-[11px] text-zinc-500">*Estimate. Final GST and round-off are calculated when saved.</p>
+            <p className="mt-1 text-right text-[11px] text-zinc-500">
+              *Estimate. {gst ? 'Final GST and round-off are calculated when saved.' : 'Final amount and round-off are calculated when saved.'}
+            </p>
           </div>
         </div>
       </Card>

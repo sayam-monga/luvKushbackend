@@ -7,12 +7,14 @@ import { useState } from 'react';
 import { Alert, Button, Card, ErrorAlert, Field, Input, PageHeader, Select, Textarea } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { productsApi } from '@/lib/api/endpoints';
+import { useFeatures } from '@/lib/auth';
 
 interface ExtraUnit { unitId: string; conversionFactor: string; sellingPrice: string }
 
 export default function NewProductPage() {
   const router = useRouter();
   const qc = useQueryClient();
+  const { gst } = useFeatures();
   const units = useQuery({ queryKey: ['units'], queryFn: productsApi.units });
   const cats = useQuery({ queryKey: ['categories'], queryFn: productsApi.categories });
   const brands = useQuery({ queryKey: ['brands'], queryFn: productsApi.brands });
@@ -28,7 +30,9 @@ export default function NewProductPage() {
     mutationFn: async () => {
       const raw = {
         sku: v.sku, name: v.name, description: v.description || undefined, categoryId: v.categoryId || undefined,
-        brandId: v.brandId || undefined, hsnCode: v.hsnCode || undefined, taxRate: v.taxRate, baseUnitId: v.baseUnitId,
+        brandId: v.brandId || undefined, baseUnitId: v.baseUnitId,
+        // With GST off the server taxes at 0; omit tax fields entirely
+        ...(gst ? { hsnCode: v.hsnCode || undefined, taxRate: v.taxRate } : {}),
         baseSellingPrice: v.baseSellingPrice, lowStockThreshold: v.lowStockThreshold || undefined,
         additionalUnits: extra.filter((u) => u.unitId),
         barcodes: v.barcodes.split(/[\s,]+/).map((b) => b.trim()).filter(Boolean),
@@ -57,16 +61,18 @@ export default function NewProductPage() {
         <Card className="grid gap-4 p-5 sm:grid-cols-2">
           <Field label="Product name" required error={errors.name} className="sm:col-span-2"><Input value={v.name} onChange={set('name')} autoFocus /></Field>
           <Field label="SKU" required error={errors.sku} hint="Letters, numbers, - _ ."><Input value={v.sku} onChange={set('sku')} className="font-mono uppercase" /></Field>
-          <Field label="HSN code" error={errors.hsnCode} hint="4 to 8 digits"><Input value={v.hsnCode} onChange={set('hsnCode')} inputMode="numeric" /></Field>
+          {gst && <Field label="HSN code" error={errors.hsnCode} hint="4 to 8 digits"><Input value={v.hsnCode} onChange={set('hsnCode')} inputMode="numeric" /></Field>}
           <Field label="Category">
             <Select value={v.categoryId} onChange={set('categoryId')}><option value="">None</option>{cats.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
           </Field>
           <Field label="Brand">
             <Select value={v.brandId} onChange={set('brandId')}><option value="">None</option>{brands.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>
           </Field>
-          <Field label="GST rate" required error={errors.taxRate}>
-            <Select value={v.taxRate} onChange={set('taxRate')}>{['0', '5', '12', '18', '28'].map((r) => <option key={r} value={r}>{r}%</option>)}</Select>
-          </Field>
+          {gst && (
+            <Field label="GST rate" required error={errors.taxRate}>
+              <Select value={v.taxRate} onChange={set('taxRate')}>{['0', '5', '12', '18', '28'].map((r) => <option key={r} value={r}>{r}%</option>)}</Select>
+            </Field>
+          )}
           <Field label="Low stock alert at" error={errors.lowStockThreshold} hint="In base units"><Input value={v.lowStockThreshold} onChange={set('lowStockThreshold')} inputMode="decimal" className="text-right tabular-nums" /></Field>
           <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={v.description} onChange={set('description')} /></Field>
         </Card>

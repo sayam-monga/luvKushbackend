@@ -5,6 +5,7 @@ import { customersApi, productsApi } from '@/lib/api/endpoints';
 import type { Customer, Product } from '@/lib/api/types';
 import { ApiError } from '@/lib/api/client';
 import { money } from '@/lib/format';
+import { useFeatures } from '@/lib/auth';
 
 // 20 results is plenty for a type-ahead; users refine the search rather than scroll
 const PICKER_PAGE_SIZE = 20;
@@ -15,6 +16,7 @@ export function CustomerPicker({
   value: Customer | null; onSelect: (c: Customer) => void; autoFocus?: boolean; invalid?: boolean; id?: string;
   inputRef?: React.Ref<HTMLInputElement>;
 }) {
+  const { gst } = useFeatures();
   return (
     <Combobox<Customer>
       id={id}
@@ -35,7 +37,7 @@ export function CustomerPicker({
             <div className="truncate text-xs text-zinc-500">
               {c.code}
               {c.phone ? ` · ${c.phone}` : ''}
-              {c.gstin ? ` · ${c.gstin}` : ''}
+              {gst && c.gstin ? ` · ${c.gstin}` : ''}
             </div>
           </div>
         </div>

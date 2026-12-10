@@ -131,6 +131,10 @@ export const paymentsApi = {
   clear: (id: string, date?: string) => api.post<PaymentRecord>(`/payments/${id}/clear`, date ? { date } : {}),
 };
 
+export const settingsApi = {
+  setGst: (enabled: boolean) => api.put<unknown>('/settings/gst', { enabled }),
+};
+
 export const reportsApi = {
   outstanding: () => api.get<OutstandingReportRow[]>('/reports/outstanding'),
   dashboard: () => api.get<DashboardData>('/dashboard/summary'),

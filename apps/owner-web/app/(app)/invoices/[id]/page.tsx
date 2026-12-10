@@ -9,15 +9,21 @@ import { isOpeningBalanceNumber } from '@/components/billing-tables';
 import { InvoiceStatusBadge, PaymentStatusBadge } from '@/components/status';
 import { Alert, Button, Card, Dialog, ErrorAlert, ErrorState, Field, LinkButton, Loading, PageHeader, Textarea } from '@/components/ui';
 import { invoicesApi } from '@/lib/api/endpoints';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { amount, amountInWords, date, METHOD_LABELS, money, percent, qty } from '@/lib/format';
 
 function invalidateMoney(qc: ReturnType<typeof useQueryClient>) {
   for (const k of ['invoices', 'ledger', 'outstanding', 'outstanding-report', 'dashboard', 'stock', 'payments']) qc.invalidateQueries({ queryKey: [k] });
 }
 
-function TaxInvoice({ inv }: { inv: Invoice }) {
+/** Tax columns show when GST is on, or when this bill itself carries tax (bills posted while GST was on). */
+function invoiceHasTax(inv: Invoice) {
+  return [inv.cgstTotal, inv.sgstTotal, inv.igstTotal].some((v) => Number(v) !== 0);
+}
+
+function TaxInvoice({ inv, gst }: { inv: Invoice; gst: boolean }) {
   const isOB = isOpeningBalanceNumber(inv.number) && inv.items.length === 0;
+  const tax = gst || invoiceHasTax(inv);
   const inter = inv.isInterState;
   const seller = inv.seller;
 
@@ -37,18 +43,18 @@ function TaxInvoice({ inv }: { inv: Invoice }) {
     );
   }
 
-  const cols = inter ? 10 : 11;
+  const cols = !tax ? 6 : inter ? 10 : 11;
   return (
     <Card className="print-area overflow-hidden">
       <div className="border-b border-zinc-300 p-5">
         <div className="flex flex-wrap justify-between gap-4">
           <div>
             <div className="text-lg font-bold">{seller?.name ?? 'Seller'}</div>
-            {seller?.gstin && <div className="text-xs">GSTIN: <span className="font-mono">{seller.gstin}</span></div>}
-            {seller?.stateCode && <div className="text-xs">State code: {seller.stateCode}</div>}
+            {tax && seller?.gstin && <div className="text-xs">GSTIN: <span className="font-mono">{seller.gstin}</span></div>}
+            {tax && seller?.stateCode && <div className="text-xs">State code: {seller.stateCode}</div>}
           </div>
           <div className="text-right">
-            <div className="text-base font-bold tracking-wide">{inv.status === 'DRAFT' ? 'DRAFT BILL' : 'TAX INVOICE'}</div>
+            <div className="text-base font-bold tracking-wide">{inv.status === 'DRAFT' ? 'DRAFT BILL' : tax ? 'TAX INVOICE' : 'INVOICE'}</div>
             <table className="ml-auto mt-1 text-xs">
               <tbody>
                 <tr><td className="pr-3 text-zinc-500">Invoice no.</td><td className="text-right font-semibold">{inv.number ?? 'Not assigned (draft)'}</td></tr>
@@ -63,11 +69,15 @@ function TaxInvoice({ inv }: { inv: Invoice }) {
             <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Bill to</div>
             <div className="font-semibold">{inv.customer.name}</div>
             {inv.customer.address && <div className="text-xs text-zinc-700">{inv.customer.address}</div>}
-            <div className="text-xs">GSTIN: {inv.customer.gstin ? <span className="font-mono">{inv.customer.gstin}</span> : 'Unregistered'}</div>
+            {tax && <div className="text-xs">GSTIN: {inv.customer.gstin ? <span className="font-mono">{inv.customer.gstin}</span> : 'Unregistered'}</div>}
           </div>
           <div className="text-xs sm:text-right">
-            <div><span className="text-zinc-500">Place of supply:</span> {inv.customer.stateCode ?? seller?.stateCode ?? 'Not set'}</div>
-            <div><span className="text-zinc-500">Supply type:</span> {inter ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'}</div>
+            {tax && (
+              <>
+                <div><span className="text-zinc-500">Place of supply:</span> {inv.customer.stateCode ?? seller?.stateCode ?? 'Not set'}</div>
+                <div><span className="text-zinc-500">Supply type:</span> {inter ? 'Inter-state (IGST)' : 'Intra-state (CGST + SGST)'}</div>
+              </>
+            )}
             <div><span className="text-zinc-500">Customer code:</span> {inv.customer.code}</div>
           </div>
         </div>
@@ -77,23 +87,27 @@ function TaxInvoice({ inv }: { inv: Invoice }) {
         <table className="min-w-full text-xs [&_td:first-child]:pl-5 [&_td:last-child]:pr-5 [&_th:first-child]:pl-5 [&_th:last-child]:pr-5">
           <thead className="border-b border-zinc-300 bg-zinc-50 text-left text-[10px] font-semibold uppercase tracking-wide text-zinc-600">
             <tr>
-              <th className="px-2 py-2">#</th>
-              <th className="px-2 py-2">Item</th>
-              <th className="px-2 py-2">HSN</th>
+              <th className="w-10 px-2 py-2">#</th>
+              <th className={tax ? 'px-2 py-2' : 'w-1/2 px-2 py-2'}>Item</th>
+              {tax && <th className="px-2 py-2">HSN</th>}
               <th className="px-2 py-2 text-right">Qty</th>
               <th className="px-2 py-2 text-right">Rate</th>
               <th className="px-2 py-2 text-right">Disc</th>
-              <th className="px-2 py-2 text-right">Taxable</th>
-              <th className="px-2 py-2 text-right">GST</th>
-              {inter ? (
-                <th className="px-2 py-2 text-right">IGST</th>
-              ) : (
+              {tax && (
                 <>
-                  <th className="px-2 py-2 text-right">CGST</th>
-                  <th className="px-2 py-2 text-right">SGST</th>
+                  <th className="px-2 py-2 text-right">Taxable</th>
+                  <th className="px-2 py-2 text-right">GST</th>
+                  {inter ? (
+                    <th className="px-2 py-2 text-right">IGST</th>
+                  ) : (
+                    <>
+                      <th className="px-2 py-2 text-right">CGST</th>
+                      <th className="px-2 py-2 text-right">SGST</th>
+                    </>
+                  )}
                 </>
               )}
-              <th className="px-2 py-2 text-right">Total</th>
+              <th className="px-2 py-2 text-right">{tax ? 'Total' : 'Amount'}</th>
             </tr>
           </thead>
           <tbody>
@@ -104,18 +118,22 @@ function TaxInvoice({ inv }: { inv: Invoice }) {
                   <div className="font-medium">{l.description}</div>
                   <div className="text-[10px] text-zinc-500">{l.sku}</div>
                 </td>
-                <td className="px-2 py-1.5">{l.hsnCode ?? ''}</td>
+                {tax && <td className="px-2 py-1.5">{l.hsnCode ?? ''}</td>}
                 <td className="px-2 py-1.5 num">{qty(l.quantity)} {l.unitCode}</td>
                 <td className="px-2 py-1.5 num">{amount(l.unitPrice)}</td>
                 <td className="px-2 py-1.5 num">{Number(l.discountPercent) ? percent(l.discountPercent) : ''}</td>
-                <td className="px-2 py-1.5 num">{amount(l.taxableAmount)}</td>
-                <td className="px-2 py-1.5 num">{percent(l.taxRate)}</td>
-                {inter ? (
-                  <td className="px-2 py-1.5 num">{amount(l.igst)}</td>
-                ) : (
+                {tax && (
                   <>
-                    <td className="px-2 py-1.5 num">{amount(l.cgst)}</td>
-                    <td className="px-2 py-1.5 num">{amount(l.sgst)}</td>
+                    <td className="px-2 py-1.5 num">{amount(l.taxableAmount)}</td>
+                    <td className="px-2 py-1.5 num">{percent(l.taxRate)}</td>
+                    {inter ? (
+                      <td className="px-2 py-1.5 num">{amount(l.igst)}</td>
+                    ) : (
+                      <>
+                        <td className="px-2 py-1.5 num">{amount(l.cgst)}</td>
+                        <td className="px-2 py-1.5 num">{amount(l.sgst)}</td>
+                      </>
+                    )}
                   </>
                 )}
                 <td className="px-2 py-1.5 num font-medium">{amount(l.lineTotal)}</td>
@@ -162,15 +180,19 @@ function TaxInvoice({ inv }: { inv: Invoice }) {
         </div>
         <table className="w-full text-sm">
           <tbody className="[&_td]:py-0.5">
-            <tr><td className="text-zinc-600">Gross amount</td><td className="num">{amount(inv.subtotal)}</td></tr>
+            <tr><td className="text-zinc-600">{tax ? 'Gross amount' : 'Subtotal'}</td><td className="num">{amount(inv.subtotal)}</td></tr>
             {Number(inv.discountTotal) !== 0 && <tr><td className="text-zinc-600">Discount</td><td className="num">-{amount(inv.discountTotal)}</td></tr>}
-            <tr><td className="text-zinc-600">Taxable value</td><td className="num">{amount(inv.taxableTotal)}</td></tr>
-            {inter ? (
-              <tr><td className="text-zinc-600">IGST</td><td className="num">{amount(inv.igstTotal)}</td></tr>
-            ) : (
+            {tax && (
               <>
-                <tr><td className="text-zinc-600">CGST</td><td className="num">{amount(inv.cgstTotal)}</td></tr>
-                <tr><td className="text-zinc-600">SGST</td><td className="num">{amount(inv.sgstTotal)}</td></tr>
+                <tr><td className="text-zinc-600">Taxable value</td><td className="num">{amount(inv.taxableTotal)}</td></tr>
+                {inter ? (
+                  <tr><td className="text-zinc-600">IGST</td><td className="num">{amount(inv.igstTotal)}</td></tr>
+                ) : (
+                  <>
+                    <tr><td className="text-zinc-600">CGST</td><td className="num">{amount(inv.cgstTotal)}</td></tr>
+                    <tr><td className="text-zinc-600">SGST</td><td className="num">{amount(inv.sgstTotal)}</td></tr>
+                  </>
+                )}
               </>
             )}
             {Number(inv.roundOff) !== 0 && <tr><td className="text-zinc-600">Round off</td><td className="num">{amount(inv.roundOff)}</td></tr>}
@@ -200,6 +222,7 @@ function InvoiceDetail() {
   const router = useRouter();
   const qc = useQueryClient();
   const { can } = useAuth();
+  const { gst } = useFeatures();
   const [dialog, setDialog] = useState<'post' | 'cancel' | 'delete' | null>(null);
   const [reason, setReason] = useState('');
   const q = useQuery({ queryKey: ['invoice', id], queryFn: () => invoicesApi.get(id) });
@@ -271,7 +294,7 @@ function InvoiceDetail() {
         {(post.error || del.error) && <ErrorAlert error={post.error ?? del.error} />}
       </div>
 
-      <TaxInvoice inv={inv} />
+      <TaxInvoice inv={inv} gst={gst} />
 
       <Dialog
         open={dialog === 'post'}

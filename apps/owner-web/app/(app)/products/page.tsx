@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Badge, Card, EmptyState, ErrorState, Input, LinkButton, Loading, PageHeader, Pagination, table } from '@/components/ui';
 import { productsApi } from '@/lib/api/endpoints';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { amount, percent } from '@/lib/format';
 import { useDebounce } from '@/lib/use-debounce';
 
@@ -15,6 +15,7 @@ const PAGE_SIZE = 50;
 export default function ProductsPage() {
   const router = useRouter();
   const { can } = useAuth();
+  const { gst } = useFeatures();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const s = useDebounce(search.trim());
@@ -45,8 +46,8 @@ export default function ProductsPage() {
                     <th className={table.th}>Product</th>
                     <th className={table.th}>Category</th>
                     <th className={table.th}>Brand</th>
-                    <th className={table.th}>HSN</th>
-                    <th className={table.thNum}>GST</th>
+                    {gst && <th className={table.th}>HSN</th>}
+                    {gst && <th className={table.thNum}>GST</th>}
                     <th className={table.th}>Units</th>
                     <th className={table.thNum}>Base price (₹)</th>
                   </tr>
@@ -62,8 +63,8 @@ export default function ProductsPage() {
                         </td>
                         <td className={table.td}>{p.category?.name}</td>
                         <td className={table.td}>{p.brand?.name}</td>
-                        <td className={table.td}>{p.hsnCode}</td>
-                        <td className={table.tdNum}>{percent(p.taxRate)}</td>
+                        {gst && <td className={table.td}>{p.hsnCode}</td>}
+                        {gst && <td className={table.tdNum}>{percent(p.taxRate)}</td>}
                         <td className={`${table.td} text-zinc-600`}>{p.units.map((u) => (u.isBase ? u.unitCode : `${u.unitCode} (${Number(u.conversionFactor)})`)).join(', ')}</td>
                         <td className={table.tdNum}>{base ? `${amount(base.sellingPrice)} / ${base.unitCode}` : ''}</td>
                       </tr>

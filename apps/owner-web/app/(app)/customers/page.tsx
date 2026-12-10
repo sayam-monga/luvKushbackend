@@ -7,7 +7,7 @@ import { BalanceText } from '@/components/balance';
 import { CustomerForm } from '@/components/customer-form';
 import { Badge, Button, Card, Dialog, EmptyState, ErrorState, Input, Loading, Money, PageHeader, Pagination, table } from '@/components/ui';
 import { customersApi, reportsApi } from '@/lib/api/endpoints';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useFeatures } from '@/lib/auth';
 import { useDebounce } from '@/lib/use-debounce';
 
 // 50 rows fits a laptop screen of dense rows without excessive scrolling
@@ -17,6 +17,7 @@ function CustomersList() {
   const router = useRouter();
   const params = useSearchParams();
   const { can } = useAuth();
+  const { gst } = useFeatures();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(params.get('new') === '1');
@@ -40,7 +41,7 @@ function CustomersList() {
       <Card>
         <div className="border-b border-zinc-200 p-3">
           <Input
-            placeholder="Search by name, code, phone or GSTIN"
+            placeholder={gst ? 'Search by name, code, phone or GSTIN' : 'Search by name, code or phone'}
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             className="max-w-md"
@@ -66,7 +67,7 @@ function CustomersList() {
                   <tr>
                     <th className={table.th}>Customer</th>
                     <th className={table.th}>Phone</th>
-                    <th className={table.th}>GSTIN</th>
+                    {gst && <th className={table.th}>GSTIN</th>}
                     <th className={table.th}>Category</th>
                     <th className={table.thNum}>Terms</th>
                     {balances.data && <th className={table.thNum}>Balance</th>}
@@ -80,7 +81,7 @@ function CustomersList() {
                         <div className="text-xs text-zinc-500">{c.code}{!c.isActive && <> <Badge>Inactive</Badge></>}</div>
                       </td>
                       <td className={table.td}>{c.phone ?? <span className="text-zinc-400">Not set</span>}</td>
-                      <td className={`${table.td} font-mono text-xs`}>{c.gstin ?? <span className="font-sans text-zinc-400">Unregistered</span>}</td>
+                      {gst && <td className={`${table.td} font-mono text-xs`}>{c.gstin ?? <span className="font-sans text-zinc-400">Unregistered</span>}</td>}
                       <td className={table.td}>{c.category?.name ?? ''}</td>
                       <td className={table.tdNum}>{c.paymentTermsDays != null ? `${c.paymentTermsDays} days` : ''}</td>
                       {balances.data && (

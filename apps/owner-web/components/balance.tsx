@@ -16,7 +16,7 @@ export function balanceWords(balance: string | number | null | undefined): { lab
 
 export function BalanceText({ balance, compact, className }: { balance: string | number | null | undefined; compact?: boolean; className?: string }) {
   const b = balanceWords(balance);
-  if (b.tone === 'zero') return <span className={cn('text-zinc-500', className)}>{compact ? money(0) : 'Settled'}</span>;
+  if (b.tone === 'zero') return <span className={cn('text-zinc-500', className)}>{compact ? money(0) : 'Nothing due'}</span>;
   return (
     <span className={cn('whitespace-nowrap tabular-nums', b.tone === 'advance' ? 'text-emerald-700' : 'text-zinc-900', className)}>
       {compact ? (b.tone === 'advance' ? `Advance ${b.amount}` : b.amount) : <>{b.label} <span className="font-semibold">{b.amount}</span></>}
