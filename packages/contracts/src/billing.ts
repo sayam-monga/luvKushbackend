@@ -68,6 +68,8 @@ export interface Invoice {
   id: string;
   /** null while DRAFT; assigned on posting, e.g. "INV/2026-27/00001" */
   number: string | null;
+  /** Set when the bill was created from a warehouse order */
+  orderId: string | null;
   status: (typeof INVOICE_STATUSES)[number];
   paymentStatus: (typeof PAYMENT_STATUSES)[number];
   customerId: string;

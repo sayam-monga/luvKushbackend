@@ -16,6 +16,8 @@ import { IdempotencyModule } from './common/idempotency';
 import { CustomersModule } from './customers/customers.module';
 import { HealthController } from './health/health.controller';
 import { InventoryModule } from './inventory/inventory.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { OrdersModule } from './orders/orders.module';
 import { PricingModule } from './pricing/pricing.module';
 import { PrismaModule } from './prisma/prisma.service';
 import { ProductsModule } from './products/products.module';
@@ -34,7 +36,7 @@ function requiredSecret(name: string) {
     JwtModule.register({ global: true, secret: requiredSecret('JWT_ACCESS_SECRET') }),
     // 300 req/min per IP general ceiling: generous for a busy owner, stops runaway scripts
     ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 300) }]),
-    UsersModule, ProductsModule, CustomersModule, PricingModule, InventoryModule, AccountingModule, BillingModule,
+    UsersModule, ProductsModule, CustomersModule, PricingModule, InventoryModule, AccountingModule, BillingModule, NotificationsModule, OrdersModule,
   ],
   controllers: [HealthController, AuthController, AuditController],
   providers: [

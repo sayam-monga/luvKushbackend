@@ -16,13 +16,13 @@ export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
   @Get() @RequirePermissions('product.read')
-  list(@Ctx() ctx: RequestContext, @Query(new ZodPipe(productListQuery)) q: z.infer<typeof productListQuery>) { return this.products.list(ctx.tenantId, q); }
+  list(@Ctx() ctx: RequestContext, @Query(new ZodPipe(productListQuery)) q: z.infer<typeof productListQuery>) { return this.products.list(ctx.tenantId, q, ctx.permissions.has('pricing.read')); }
 
   @Get('by-code/:code') @RequirePermissions('product.read')
-  byCode(@Ctx() ctx: RequestContext, @Param('code') code: string) { return this.products.byCode(ctx.tenantId, code); }
+  byCode(@Ctx() ctx: RequestContext, @Param('code') code: string) { return this.products.byCode(ctx.tenantId, code, ctx.permissions.has('pricing.read')); }
 
   @Get(':id') @RequirePermissions('product.read')
-  get(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) { return this.products.get(ctx.tenantId, id); }
+  get(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string) { return this.products.get(ctx.tenantId, id, ctx.permissions.has('pricing.read')); }
 
   @Post() @RequirePermissions('product.create')
   create(@Ctx() ctx: RequestContext, @Body(new ZodPipe(createProductRequest)) body: CreateProductRequest) { return this.products.create(ctx, body); }

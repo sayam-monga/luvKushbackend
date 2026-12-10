@@ -27,6 +27,15 @@
   dashboard summary, trial balance
 - Double-entry journal underneath; DB enforces balanced, append-only journals and paid ≤ total
 
+## Done: Orders, warehouse packing and live alerts
+- Owner creates an order (from web or phone): prices resolved server-side, stock reserved, warehouse alerted at once
+- Warehouse workers see the order WITHOUT prices, start packing (one packer per order, takeover allowed), scan package QRs
+  (each scan counts one unit of the line), correct counts, report shortages, press Order ready
+- Owner is alerted when ready, then bills the order: bill uses packed quantities at the agreed prices; reservation becomes the real stock deduction
+- Owner can pack an order himself with the same endpoints
+- Live updates over Socket.IO (after commit) + Expo push notifications + inbox. Workers can book incoming stock (STOCK_ADD only)
+- Prices are blanked server-side for roles without pricing.read
+
 ## Decisions taken (change if needed)
 - Posting an invoice deducts stock (simple wholesale billing). With orders/dispatch later this becomes configurable
 - No credit limits (owner decision, 2026-12-09)

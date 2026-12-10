@@ -90,5 +90,6 @@ export class LedgerController {
   imports: [InventoryModule, PricingModule],
   controllers: [InvoicesController, PaymentsController, LedgerController],
   providers: [InvoicesService, PaymentsService, LedgerService, AllocationService],
+  exports: [InvoicesService],
 })
 export class BillingModule {}

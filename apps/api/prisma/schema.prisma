@@ -585,6 +585,17 @@ model JournalLine {
 
 // ───────────── Invoices ─────────────
 
+enum OrderStatus {
+  /// Sent to the warehouse, nobody has started packing
+  PENDING
+  PICKING
+  /// Packed and ready for dispatch
+  READY
+  /// A bill has been created from it
+  INVOICED
+  CANCELLED
+}
+
 enum InvoiceKind {
   TAX_INVOICE
   /// Carried-forward receivable for a customer migrated from another system; no items, no GST.
@@ -602,6 +613,8 @@ model Invoice {
   tenantId      String        @map("tenant_id") @db.Uuid
   number        String?
   kind          InvoiceKind   @default(TAX_INVOICE)
+  /// Set when the bill was created from a warehouse order
+  orderId       String?       @map("order_id") @db.Uuid
   status        InvoiceStatus @default(DRAFT)
   customerId    String        @map("customer_id") @db.Uuid
   invoiceDate   DateTime      @map("invoice_date") @db.Date
@@ -634,6 +647,7 @@ model Invoice {
   @@unique([tenantId, number])
   @@index([tenantId, customerId, status])
   @@index([tenantId, invoiceDate])
+  @@index([orderId])
   @@map("invoices")
 }
 
@@ -734,4 +748,95 @@ model PaymentAllocation {
 
   @@index([tenantId, invoiceId])
   @@map("payment_allocations")
+}
+
+// ───────────── Orders and warehouse picking ─────────────
+
+model Order {
+  id               String      @id @default(uuid()) @db.Uuid
+  tenantId         String      @map("tenant_id") @db.Uuid
+  number           String
+  customerId       String      @map("customer_id") @db.Uuid
+  status           OrderStatus @default(PENDING)
+  isUrgent         Boolean     @default(false) @map("is_urgent")
+  notes            String?
+  warehouseId      String      @map("warehouse_id") @db.Uuid
+  createdBy        String      @map("created_by") @db.Uuid
+  /// Who is packing it (set when packing starts)
+  pickerId         String?     @map("picker_id") @db.Uuid
+  pickingStartedAt DateTime?   @map("picking_started_at") @db.Timestamptz
+  readyAt          DateTime?   @map("ready_at") @db.Timestamptz
+  cancelledAt      DateTime?   @map("cancelled_at") @db.Timestamptz
+  cancelReason     String?     @map("cancel_reason")
+  invoiceId        String?     @map("invoice_id") @db.Uuid
+  version          Int         @default(1)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+
+  items  OrderItem[]
+  events OrderEvent[]
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, customerId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  orderId         String   @map("order_id") @db.Uuid
+  lineNo          Int      @map("line_no")
+  productId       String   @map("product_id") @db.Uuid
+  unitId          String   @map("unit_id") @db.Uuid
+  sku             String
+  description     String
+  unitCode        String   @map("unit_code")
+  quantity        Decimal  @db.Decimal(19, 4)
+  baseQuantity    Decimal  @map("base_quantity") @db.Decimal(19, 4)
+  /// Price snapshot taken when the order was placed; the bill uses it
+  unitPrice       Decimal  @map("unit_price") @db.Decimal(19, 4)
+  discountPercent Decimal  @map("discount_percent") @db.Decimal(7, 4)
+  priceSource     String   @map("price_source")
+  pickedQuantity  Decimal  @default(0) @map("picked_quantity") @db.Decimal(19, 4)
+  /// Worker reported they cannot supply the rest
+  isShort         Boolean  @default(false) @map("is_short")
+  shortReason     String?  @map("short_reason")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+/// Timeline of an order: who did what, when.
+model OrderEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  type      String
+  userId    String?  @map("user_id") @db.Uuid
+  data      Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
+}
+
+/// In-app notification inbox (push and live alerts are sent in addition).
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
 }

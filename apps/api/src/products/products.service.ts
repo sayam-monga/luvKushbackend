@@ -11,7 +11,8 @@ import { PrismaService, Tx } from '../prisma/prisma.service';
 const include = { units: true, barcodes: true, category: true, brand: true } satisfies Prisma.ProductInclude;
 type Full = Prisma.ProductGetPayload<{ include: typeof include }>;
 
-export function productView(p: Full, unitCodes: Map<string, string>) {
+/** `canSeePrices` false (warehouse roles) blanks every selling price at the source. */
+export function productView(p: Full, unitCodes: Map<string, string>, canSeePrices = true) {
   return {
     id: p.id, sku: p.sku, name: p.name, description: p.description,
     category: p.category ? { id: p.category.id, name: p.category.name } : null,
@@ -20,7 +21,7 @@ export function productView(p: Full, unitCodes: Map<string, string>) {
     baseUnitId: p.baseUnitId, isActive: p.isActive, version: p.version, updatedAt: p.updatedAt,
     units: p.units
       .sort((a, b) => a.conversionFactor.comparedTo(b.conversionFactor))
-      .map((u) => ({ unitId: u.unitId, unitCode: unitCodes.get(u.unitId) ?? null, conversionFactor: s4(u.conversionFactor), sellingPrice: s4(u.sellingPrice), isBase: u.isBase })),
+      .map((u) => ({ unitId: u.unitId, unitCode: unitCodes.get(u.unitId) ?? null, conversionFactor: s4(u.conversionFactor), sellingPrice: canSeePrices ? s4(u.sellingPrice) : null, isBase: u.isBase })),
     barcodes: p.barcodes.map((b) => b.code),
   };
 }
@@ -34,7 +35,7 @@ export class ProductsService {
     return new Map(units.map((u) => [u.id, u.code]));
   }
 
-  async list(tenantId: string, q: { page: number; pageSize: number; search?: string; categoryId?: string; brandId?: string; includeInactive: boolean }) {
+  async list(tenantId: string, q: { page: number; pageSize: number; search?: string; categoryId?: string; brandId?: string; includeInactive: boolean }, canSeePrices = true) {
     const where: Prisma.ProductWhereInput = {
       tenantId,
       categoryId: q.categoryId,
@@ -51,23 +52,23 @@ export class ProductsService {
       this.prisma.product.count({ where }),
       this.unitCodes(tenantId),
     ]);
-    return { items: items.map((p) => productView(p, codes)), page: q.page, pageSize: q.pageSize, total };
+    return { items: items.map((p) => productView(p, codes, canSeePrices)), page: q.page, pageSize: q.pageSize, total };
   }
 
-  async get(tenantId: string, id: string) {
+  async get(tenantId: string, id: string, canSeePrices = true) {
     const p = await this.prisma.product.findFirst({ where: { tenantId, id }, include });
     if (!p) throw new NotFoundException('Product not found');
-    return productView(p, await this.unitCodes(tenantId));
+    return productView(p, await this.unitCodes(tenantId), canSeePrices);
   }
 
   /** QR/barcode scan lookup. QR codes identify the SKU only, never stock (LLD §6). */
-  async byCode(tenantId: string, code: string) {
+  async byCode(tenantId: string, code: string, canSeePrices = true) {
     const p = await this.prisma.product.findFirst({
       where: { tenantId, OR: [{ barcodes: { some: { code } } }, { sku: code.toUpperCase() }] },
       include,
     });
     if (!p) throw new NotFoundException({ code: 'UNKNOWN_CODE', message: 'No product matches this code' });
-    return productView(p, await this.unitCodes(tenantId));
+    return productView(p, await this.unitCodes(tenantId), canSeePrices);
   }
 
   async create(ctx: RequestContext, input: CreateProductRequest) {

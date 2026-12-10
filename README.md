@@ -45,4 +45,6 @@ Demo login after seeding: `demo-owner@wholesaleos.local` / `demo-password-123`.
 | Payments | `GET/POST /payments`, `GET /payments/:id`, `POST /payments/:id/allocate`, `POST /payments/:id/deposit`, `POST /payments/:id/clear`, `POST /payments/:id/reverse` (`bounced:true` for cheques) |
 | Ledger | `GET /customers/:id/ledger?from&to`, `GET /customers/:id/outstanding`, `POST /customers/:id/opening-balance` |
 | Reports | `GET /reports/outstanding`, `GET /dashboard/summary`, `GET /accounting/accounts`, `GET /accounting/trial-balance` |
+| Orders | `GET/POST /orders`, `GET /orders/:id`, `POST /orders/:id/start`, `/scan`, `/items/:itemId/picked`, `/items/:itemId/short`, `/ready`, `/cancel`, `/invoice` |
+| Alerts | `POST/DELETE /devices` (Expo push token), `GET /notifications`, `POST /notifications/:id/read`; Socket.IO at the API origin with `auth: { token }` |
 | Platform | `GET /health`, `GET /audit-logs` |

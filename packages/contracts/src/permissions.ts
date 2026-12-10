@@ -45,5 +45,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<SystemRole, Permission[]> = {
     'order.read', 'warehouse.pick', 'warehouse.dispatch', 'purchase.read',
   ],
   // Deliberately no pricing, customer credit or accounting access (SDD §3.3).
-  WAREHOUSE_WORKER: ['product.read', 'inventory.read', 'order.read', 'warehouse.pick', 'warehouse.dispatch'],
+  // inventory.add lets them book incoming goods by scanning; they cannot reduce stock
+  WAREHOUSE_WORKER: ['product.read', 'inventory.read', 'inventory.add', 'order.read', 'warehouse.pick', 'warehouse.dispatch'],
 };

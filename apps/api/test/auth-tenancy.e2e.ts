@@ -92,7 +92,7 @@ describe('Tenant isolation', () => {
 });
 
 describe('Permissions (server-side)', () => {
-  it('warehouse worker cannot see customers, pricing, users or adjust stock down', async () => {
+  it('warehouse worker cannot see customers, pricing, users or reduce stock', async () => {
     const owner = await registerTenant(app);
     const worker = await addUser(app, owner, 'WAREHOUSE_WORKER', 'worker-android');
     const { product, pcs } = await createHandle(owner);
@@ -101,7 +101,9 @@ describe('Permissions (server-side)', () => {
     await worker.api.get('/price-lists').expect(403);
     await worker.api.get('/users').expect(403);
     await worker.api.post('/products', {}).expect(403);
-    await worker.api.post('/inventory/adjustments', { productId: product.id, unitId: pcs, operation: 'STOCK_ADD', quantity: '5' }).expect(403);
+    // Workers book incoming goods by scanning, but cannot reduce stock
+    await worker.api.post('/inventory/adjustments', { productId: product.id, unitId: pcs, operation: 'STOCK_ADD', quantity: '5' }).expect(201);
+    await worker.api.post('/inventory/adjustments', { productId: product.id, unitId: pcs, operation: 'DAMAGE', quantity: '1' }).expect(403);
   });
 
   it('warehouse manager may add stock but sales may not; only adjust permission can remove', async () => {

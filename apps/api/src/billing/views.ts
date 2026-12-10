@@ -29,7 +29,7 @@ export function daysOverdue(inv: { status: string; dueDate: Date; grandTotal: Pr
 export function invoiceView(inv: FullInvoice): Invoice {
   const parties = inv.parties as unknown as Parties;
   return {
-    id: inv.id, number: inv.number, status: inv.status, paymentStatus: paymentStatusOf(inv.grandTotal, inv.amountPaid),
+    id: inv.id, number: inv.number, orderId: inv.orderId, status: inv.status, paymentStatus: paymentStatusOf(inv.grandTotal, inv.amountPaid),
     customerId: inv.customerId, customer: parties.customer, seller: parties.seller,
     invoiceDate: isoDate(inv.invoiceDate), dueDate: isoDate(inv.dueDate), isInterState: inv.isInterState,
     items: inv.items.map((i) => ({
