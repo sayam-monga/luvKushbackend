@@ -140,3 +140,10 @@ export const reportsApi = {
   outstanding: () => api.get<OutstandingReportRow[]>('/reports/outstanding'),
   dashboard: () => api.get<DashboardData>('/dashboard/summary'),
 };
+
+export interface TeamMember { membershipId: string; userId: string; name: string; email: string; phone: string | null; role: string; isActive: boolean; createdAt: string }
+export const usersApi = {
+  list: () => api.get<TeamMember[]>('/users'),
+  create: (body: { name: string; email: string; password: string; role: string; phone?: string }) => api.post<TeamMember>('/users', body),
+  update: (userId: string, body: { role?: string; isActive?: boolean; name?: string }) => api.patch<TeamMember>(`/users/${userId}`, body),
+};

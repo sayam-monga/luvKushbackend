@@ -3,7 +3,7 @@
 import type { Permission } from '@wholesaleos/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  Banknote, BarChart3, Ruler, ChevronsUpDown, Settings, FileText, LayoutGrid, LogOut, Menu, Package, ScrollText, Users, Warehouse, type LucideIcon,
+  Banknote, BarChart3, Ruler, UserCog, ChevronsUpDown, Settings, FileText, LayoutGrid, LogOut, Menu, Package, ScrollText, Users, Warehouse, type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -34,7 +34,10 @@ const NAV: { section?: string; items: NavItem[] }[] = [
   },
   {
     section: 'Business',
-    items: [{ href: '/settings', label: 'Settings', icon: Settings, perm: 'settings.manage' }],
+    items: [
+      { href: '/users', label: 'Users', icon: UserCog, perm: 'user.manage' },
+      { href: '/settings', label: 'Settings', icon: Settings, perm: 'settings.manage' },
+    ],
   },
 ];
 
