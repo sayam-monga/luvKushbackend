@@ -1,0 +1,30 @@
+# Render Blueprint: New > Blueprint > pick this repo. Creates the database and the API.
+# Paid plans on purpose: free web services sleep (no instant order alerts) and free Postgres expires after 30 days.
+databases:
+  - name: wholesaleos-db
+    plan: basic-256mb
+    region: singapore  # closest region to India
+    databaseName: wholesaleos
+    user: wholesaleos
+
+services:
+  - type: web
+    name: wholesaleos-api
+    runtime: docker
+    plan: starter
+    region: singapore
+    dockerfilePath: ./infrastructure/prod/Dockerfile.api
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    # Socket.IO keeps in-memory rooms, so run exactly one instance until a Redis adapter is added
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase: { name: wholesaleos-db, property: connectionString }
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      # Set in the Render dashboard to your web app's https origin (comma separated for several)
+      - key: CORS_ORIGINS
+        sync: false
