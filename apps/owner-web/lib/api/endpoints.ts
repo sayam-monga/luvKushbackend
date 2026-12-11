@@ -22,6 +22,10 @@ import type {
   UpdateCustomerRequest,
   UpdateInvoiceRequest,
   UpdateProductRequest,
+  QrBatchView,
+  QrStatus,
+  QrView,
+  StickerReconciliationRow,
 } from '@wholesaleos/contracts';
 import { api, request } from './client';
 import type {
@@ -146,7 +150,12 @@ export interface OrderListParams {
   pageSize?: number;
 }
 
-export interface ScanResult { order: OrderView; matched: { itemId: string; sku: string; description: string } }
+export interface ScanResult {
+  order: OrderView;
+  matched: { itemId: string; sku: string; description: string };
+  /** Null when loose stock was packed by product code instead of a box sticker */
+  sticker: { code: string; taken: string; remainingInBox: string } | null;
+}
 
 export const ordersApi = {
   list: (q: OrderListParams) => api.get<Paginated<OrderSummary>>('/orders', { ...q }),
@@ -154,8 +163,9 @@ export const ordersApi = {
   create: (body: CreateOrderRequest, idempotencyKey: string) => api.post<OrderView>('/orders', body, { idempotencyKey }),
   cancel: (id: string, reason: string) => api.post<OrderView>(`/orders/${id}/cancel`, { reason }),
   start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
-  /** Not in contracts yet: the API answers a scan with the updated order plus the line it counted. */
-  scan: (id: string, code: string) => api.post<ScanResult>(`/orders/${id}/scan`, { code }),
+  /** The API answers a scan with the updated order, the line it counted and the box it took from. */
+  scan: (id: string, code: string, quantity?: string) => api.post<ScanResult>(`/orders/${id}/scan`, quantity ? { code, quantity } : { code }),
+  undoPick: (id: string, pickId: string) => api.post<OrderView>(`/orders/${id}/picks/${pickId}/undo`),
   setPicked: (id: string, itemId: string, quantity: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity }),
   short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),
   ready: (id: string) => api.post<OrderView>(`/orders/${id}/ready`),
@@ -191,4 +201,19 @@ export const usersApi = {
   list: () => api.get<TeamMember[]>('/users'),
   create: (body: { name: string; email: string; password: string; role: string; phone?: string }) => api.post<TeamMember>('/users', body),
   update: (userId: string, body: { role?: string; isActive?: boolean; name?: string }) => api.patch<TeamMember>(`/users/${userId}`, body),
+};
+
+export interface QrListParams { status?: QrStatus; productId?: string; batchId?: string; search?: string; page?: number; pageSize?: number }
+export interface BindBody { productId: string; quantity: string; mode: 'RECEIVE' | 'TAG_EXISTING' }
+
+export const qrApi = {
+  createBatch: (count: number) => api.post<{ batch: QrBatchView; codes: string[] }>('/qr/batches', { count }),
+  batches: () => api.get<QrBatchView[]>('/qr/batches'),
+  batchCodes: (id: string) => api.get<{ batch: QrBatchView; codes: { code: string; status: QrStatus }[] }>(`/qr/batches/${id}/codes`),
+  reconciliation: (q: { search?: string; onlyUnstickered?: boolean }) => api.get<StickerReconciliationRow[]>('/qr/reconciliation', { ...q }),
+  list: (q: QrListParams) => api.get<Paginated<QrView>>('/qr', { ...q }),
+  get: (code: string, orderId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId }),
+  bind: (code: string, body: BindBody, idempotencyKey: string) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/bind`, body, { idempotencyKey }),
+  adjust: (code: string, body: { quantity: string; reason: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/adjust`, body),
+  void: (code: string, body: { reason: string; replaceWithCode?: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/void`, body),
 };

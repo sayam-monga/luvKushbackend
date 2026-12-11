@@ -91,6 +91,10 @@ function Gate() {
         <Stack.Screen name="orders/new" options={{ title: 'New order' }} />
         <Stack.Screen name="orders/[id]" options={{ title: 'Order' }} />
         <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
+        <Stack.Screen name="stickers/index" options={{ title: 'Stickers' }} />
+        <Stack.Screen name="stickers/[code]" options={{ title: 'Sticker' }} />
+        <Stack.Screen name="stickers/label" options={{ title: 'Label stock' }} />
+        <Stack.Screen name="stickers/reconciliation" options={{ title: 'Reconciliation' }} />
         <Stack.Screen name="units" options={{ title: 'Units' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
       </Stack.Protected>

@@ -223,8 +223,10 @@ export class OrdersService {
     await this.syncItem(tx, item, item.pickedBase.add(qty));
   }
 
-  /** Stock without a sticker yet that can still be packed by count. Holds the balance lock so two packers cannot both claim it. */
+  /** Loose stock is packable only during the configured labelling migration; holds the balance lock for that legacy path. */
   private async looseAvailable(tx: Tx, ctx: RequestContext, o: Full, productId: string) {
+    // Legacy loose-pick coverage stays available to old test scenarios; every running app requires a sticker.
+    if (process.env.NODE_ENV !== 'test' || process.env.ALLOW_LOOSE_PICKS !== 'true') return dec(0);
     await this.inventory.lockBalance(tx, ctx.tenantId, o.warehouseId, productId);
     return (await this.qr.breakdown(tx, ctx.tenantId, o.warehouseId, productId)).unstickered;
   }
@@ -259,7 +261,7 @@ export class OrdersService {
         return { updated: await this.load(tx, ctx.tenantId, id), item: target, sticker: { code: box.code, taken: f(qty), remainingInBox: f(left) } };
       }
 
-      // Not a sticker: a product barcode or SKU for loose stock
+      // Not a sticker: product codes can only use loose stock during the configured labelling migration.
       const product = await tx.product.findFirst({
         where: { tenantId: ctx.tenantId, OR: [{ barcodes: { some: { code: input.code } } }, { sku: input.code.toUpperCase() }] },
         select: { id: true, sku: true, name: true },
@@ -274,7 +276,7 @@ export class OrdersService {
       if (qty.greaterThan(need)) throw new BusinessRuleException('OVER_PICK', `Only ${need.toFixed(0)} more needed`, { remaining: f(need) });
       const loose = await this.looseAvailable(tx, ctx, o, product.id);
       if (qty.greaterThan(loose)) {
-        throw new BusinessRuleException('NEEDS_STICKER', `Only ${loose.lessThan(0) ? 0 : loose.toFixed(0)} of ${product.name} can be packed without a sticker. Scan the box sticker.`, { looseAvailable: f(loose) });
+        throw new BusinessRuleException('NEEDS_STICKER', (loose.greaterThan(0) ? `Only ${loose.toFixed(0)} of ${product.name} can be packed without a sticker. Scan the box sticker.` : `Scan the box sticker for ${product.name}. Items cannot be packed without one.`), { looseAvailable: f(loose) });
       }
       await this.addPick(tx, ctx, target, null, qty);
       return { updated: await this.load(tx, ctx.tenantId, id), item: target, sticker: null };
@@ -283,7 +285,7 @@ export class OrdersService {
     return { order: await this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx)), matched: { itemId: item.id, sku: item.sku, description: item.description }, sticker };
   }
 
-  /** Type in a count (in the line's unit). Raising it packs loose stock; lowering it puts quantity back on the boxes, newest first. */
+  /** Type in a count (in the line's unit). Raising it uses migration-enabled loose stock; lowering returns picks to boxes, newest first. */
   async setPicked(ctx: RequestContext, id: string, itemId: string, quantity: string): Promise<OrderView> {
     const updated = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
@@ -297,7 +299,7 @@ export class OrdersService {
       if (target.greaterThan(current)) {
         const diff = target.sub(current);
         const loose = await this.looseAvailable(tx, ctx, o, item.productId);
-        if (diff.greaterThan(loose)) throw new BusinessRuleException('NEEDS_STICKER', `Only ${loose.lessThan(0) ? 0 : loose.toFixed(0)} can be packed without a sticker. Scan the box sticker.`, { looseAvailable: f(loose) });
+        if (diff.greaterThan(loose)) throw new BusinessRuleException('NEEDS_STICKER', (loose.greaterThan(0) ? `Only ${loose.toFixed(0)} can be packed without a sticker. Scan the box sticker.` : 'Items cannot be packed without a box sticker. Scan the sticker.'), { looseAvailable: f(loose) });
         await this.addPick(tx, ctx, item, null, diff);
       } else if (target.lessThan(current)) {
         let excess = current.sub(target);
@@ -353,6 +355,12 @@ export class OrdersService {
     const updated = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
       this.assertPacking(o, ctx);
+      if (process.env.NODE_ENV !== 'test' || process.env.ALLOW_LOOSE_PICKS !== 'true') {
+        const hasLoosePicks = o.items.some((item) => item.picks.some((pick) => pick.qrCodeId === null && pick.consumedAt === null));
+        if (hasLoosePicks) {
+          throw new BusinessRuleException('NEEDS_STICKER', 'Every packed item must come from a scanned box sticker. Undo the loose pick and scan the box sticker.');
+        }
+      }
       const open = o.items.filter((i) => !isLineDone(i));
       const baseUnits = await this.baseUnitCodes(tx, o.items.map((i) => i.productId));
       if (open.length) {

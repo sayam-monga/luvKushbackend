@@ -9,6 +9,7 @@ import { notificationsApi, productsApi, reportsApi } from '../../lib/api/endpoin
 import { ApiError, errorMessage } from '../../lib/api/errors';
 import { useAuth } from '../../lib/auth';
 import { date, METHOD_LABELS, money, num } from '../../lib/format';
+import { looksLikeSticker, parseStickerCode } from '../../lib/stickers';
 import { colors } from '../../lib/theme';
 
 export default function HomeScreen() {
@@ -105,6 +106,7 @@ export default function HomeScreen() {
         open={scanning}
         onClose={() => setScanning(false)}
         onCode={async (code) => {
+          if (looksLikeSticker(code)) { router.push(`/stickers/${encodeURIComponent(parseStickerCode(code))}`); return { ok: true, message: 'Opening sticker' }; }
           try {
             const p = await productsApi.byCode(code);
             router.push(`/products/${p.id}`);

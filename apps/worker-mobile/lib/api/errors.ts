@@ -36,8 +36,35 @@ const FRIENDLY: Record<string, string> = {
   NOT_YOUR_ORDER: 'Someone else is packing this order.',
   ORDER_NOT_PACKABLE: 'This order can no longer be packed.',
   ORDER_NOT_BEING_PACKED: 'Packing is not active for this order. Start packing first.',
+  UNKNOWN_QR: 'This sticker is not registered. Use stickers from the printed sheets.',
+  QR_NOT_BOUND: 'Sticker not linked to a product yet. Receive the box first.',
+  QR_VOID: 'This sticker was voided. Use its replacement.',
+  QR_EMPTY: 'This box is empty.',
+  QR_ALREADY_VOID: 'This sticker is already voided.',
+  NEEDS_STICKER: 'Loose stock is used up. Scan the box sticker.',
+  PRODUCT_INACTIVE: 'This product is switched off. Ask the manager.',
+  NOTHING_TO_REPLACE: 'This sticker is blank, so there is nothing to move. Just throw it away.',
+  REPLACEMENT_NOT_BLANK: 'The new sticker is already in use. Take a fresh blank one.',
+  PICK_NOT_FOUND: 'That scan is not on this order any more.',
   IDEMPOTENCY_KEY_REUSED: 'This was already submitted with different details. Go back and try again.',
 };
+
+const whole = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? String(Number.isInteger(n) ? n : Number(n.toFixed(4))) : null; };
+
+/** Messages that need numbers from the error body (STICKER_SHORT / OVER_PICK `remaining`, QR_ALREADY_USED product). */
+export function bodyAwareMessage(code: string, serverMessage: string, body: ApiErrorBody): string | null {
+  const remaining = whole(body.remaining);
+  if (code === 'STICKER_SHORT') return remaining !== null ? `Only ${remaining} left in this box.` : 'Not enough left in this box.';
+  if (code === 'OVER_PICK' && remaining !== null) return `Only ${remaining} more needed.`;
+  if (code === 'QR_ALREADY_USED') {
+    if (body.status === 'VOID') return 'This sticker was voided. Take a fresh blank one.';
+    const name = typeof body.productName === 'string' ? body.productName : null;
+    const left = whole(body.remainingQty);
+    if (name) return `This sticker is already on ${name}${left !== null ? `, ${left} left in the box` : ''}. Take a fresh blank one.`;
+    return 'This sticker is already in use. Take a fresh blank one.';
+  }
+  return null;
+}
 
 /** INCOMPLETE_ORDER carries `open[]` at the top level of the body (BusinessRuleException spreads details). */
 export function openLinesFromError(err: unknown): OpenLine[] {
@@ -57,6 +84,8 @@ export function errorMessage(err: unknown): string {
       const open = openLinesFromError(err);
       return open.length ? `Not finished: ${open.length} line${open.length === 1 ? '' : 's'} still open.` : err.message;
     }
+    const aware = bodyAwareMessage(err.code, err.message, err.body);
+    if (aware) return aware;
     if (err.code === 'WRONG_ITEM' || err.code === 'OVER_PICK') return err.message;
     if (FRIENDLY[err.code]) return FRIENDLY[err.code];
     if (err.status >= 500) return 'Something went wrong on the server. Try again.';
