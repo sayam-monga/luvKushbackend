@@ -4,8 +4,7 @@ import type { Permission } from '@wholesaleos/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Banknote, BarChart3, Bell, BellOff, ClipboardList, Ruler, UserCog, ChevronsUpDown, Settings, FileText, LayoutGrid, LogOut, Menu, Package, QrCode,
-  ScrollText, Users, Warehouse, type LucideIcon,
-} from 'lucide-react';
+  ScrollText, Users, Warehouse, type LucideIcon, Grid3x3 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -33,6 +32,7 @@ const NAV: { section?: string; items: NavItem[] }[] = [
     items: [
       { href: '/products', label: 'Products', icon: Package, perm: 'product.read' },
       { href: '/products/labels', label: 'QR labels', icon: QrCode, perm: 'product.read' },
+      { href: '/products/qr-sheets', label: 'QR sheets', icon: Grid3x3, perm: 'product.read' },
       { href: '/stock', label: 'Stock', icon: Warehouse, perm: 'inventory.read' },
       { href: '/units', label: 'Units', icon: Ruler, perm: 'product.read' },
     ],

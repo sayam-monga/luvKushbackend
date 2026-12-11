@@ -8,7 +8,8 @@ import { ProductPicker } from '@/components/pickers';
 import { Alert, Button, Card, CardHeader, cn, EmptyState, Input, Loading, PageHeader, table } from '@/components/ui';
 import { productsApi } from '@/lib/api/endpoints';
 import type { Product } from '@/lib/api/types';
-import { labelCode, qrPath } from '@/lib/qr';
+import { QrSvg } from '@/components/qr-svg';
+import { labelCode } from '@/lib/qr';
 
 type Size = 'small' | 'medium';
 type Layout = 'roll' | 'sheet';
@@ -31,25 +32,6 @@ const GAP_MM = 4;
 const SHEET_MARGIN_MM = 10;
 
 interface Row { product: Product; copies: string }
-
-function QrSvg({ text, mm }: { text: string; mm: number }) {
-  const { size, d } = useMemo(() => qrPath(text), [text]);
-  return (
-    <svg
-      viewBox={`0 0 ${size} ${size}`}
-      width={`${mm}mm`}
-      height={`${mm}mm`}
-      shapeRendering="crispEdges"
-      role="img"
-      aria-label={`QR code ${text}`}
-      data-qr={text}
-      style={{ display: 'block', flexShrink: 0 }}
-    >
-      <rect width={size} height={size} fill="#fff" />
-      <path d={d} fill="#000" />
-    </svg>
-  );
-}
 
 function Label({ product, size, cutGuide }: { product: Product; size: Size; cutGuide?: boolean }) {
   const code = labelCode(product);
