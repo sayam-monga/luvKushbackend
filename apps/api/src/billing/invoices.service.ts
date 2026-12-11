@@ -179,6 +179,8 @@ export class InvoicesService {
 
     // The order reserved this stock; free the reservation first so the deduction below is not blocked by it
     if (inv.orderId) await this.inventory.release(tx, ctx, { type: 'order', id: inv.orderId });
+    // The deduction below now covers what was packed; those box quantities are no longer 'in an open order'
+    if (inv.orderId) await tx.orderItemPick.updateMany({ where: { tenantId: ctx.tenantId, releasedAt: null, consumedAt: null, orderItem: { orderId: inv.orderId } }, data: { consumedAt: new Date() } });
     // Stock out, in product-id order so concurrent postings lock rows consistently
     const warehouseId = await this.inventory.defaultWarehouseId(tx, ctx.tenantId);
     for (const item of [...inv.items].sort((a, b) => a.productId.localeCompare(b.productId))) {

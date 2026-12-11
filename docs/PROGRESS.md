@@ -36,6 +36,15 @@
 - Live updates over Socket.IO (after commit) + Expo push notifications + inbox. Workers can book incoming stock (STOCK_ADD only)
 - Prices are blanked server-side for roles without pricing.read
 
+## Done: Sticker (box-level) stock tracking
+- Blank numbered stickers (WQ-000001...) are registered in batches (POST /qr/batches) and printed from the QR sheets page
+- Receiving: scan a blank sticker, pick the product, confirm the quantity in the box (default usual box, adjustable) -> sticker is bound, stock rises by that amount
+- Packing: scanning a sticker takes the quantity the order needs (adjustable) from that box; the box stays active with the rest; undo/cancel puts it back
+- Existing stock can be labelled without changing counts (TAG_EXISTING, owner/manager); reconciliation shows labelled vs unlabelled stock
+- Loose (unlabelled) stock can still be packed by count, but only up to the unlabelled amount
+- Void + replace a lost/damaged sticker moves its remaining quantity; box count corrections write a stock adjustment
+- Part boxes bill per base unit at the same rate; whole boxes bill in the ordered unit
+
 ## Decisions taken (change if needed)
 - Posting an invoice deducts stock (simple wholesale billing). With orders/dispatch later this becomes configurable
 - No credit limits (owner decision, 2026-12-09)

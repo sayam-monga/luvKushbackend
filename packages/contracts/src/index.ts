@@ -8,3 +8,4 @@ export * from './pricing';
 export * from './inventory';
 export * from './billing';
 export * from './orders';
+export * from './qr';

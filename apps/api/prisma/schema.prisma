@@ -798,12 +798,16 @@ model OrderItem {
   unitPrice       Decimal  @map("unit_price") @db.Decimal(19, 4)
   discountPercent Decimal  @map("discount_percent") @db.Decimal(7, 4)
   priceSource     String   @map("price_source")
+  /// Packed so far shown in the line's unit (derived from pickedBase)
   pickedQuantity  Decimal  @default(0) @map("picked_quantity") @db.Decimal(19, 4)
+  /// Packed so far in base units: the exact figure used to decide a line is complete
+  pickedBase      Decimal  @default(0) @map("picked_base") @db.Decimal(19, 4)
   /// Worker reported they cannot supply the rest
   isShort         Boolean  @default(false) @map("is_short")
   shortReason     String?  @map("short_reason")
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  picks OrderItemPick[]
 
   @@index([orderId])
   @@map("order_items")
@@ -839,4 +843,82 @@ model Notification {
 
   @@index([userId, readAt, createdAt])
   @@map("notifications")
+}
+
+enum QrStatus {
+  /// Printed and registered, not yet stuck on anything
+  BLANK
+  /// Bound to a product with quantity left in the box
+  ACTIVE
+  /// Box fully used
+  EMPTY
+  /// Lost, damaged or replaced
+  VOID
+}
+
+/// One sticker = one box. Quantities are in the product's base unit.
+model QrCode {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  code         String
+  batchId      String?   @map("batch_id") @db.Uuid
+  status       QrStatus  @default(BLANK)
+  productId    String?   @map("product_id") @db.Uuid
+  /// Quantity when first bound
+  initialQty   Decimal   @default(0) @map("initial_qty") @db.Decimal(19, 4)
+  remainingQty Decimal   @default(0) @map("remaining_qty") @db.Decimal(19, 4)
+  boundAt      DateTime? @map("bound_at") @db.Timestamptz
+  boundBy      String?   @map("bound_by") @db.Uuid
+  /// RECEIVE added stock when bound; TAG_EXISTING labelled stock already counted
+  bindMode     String?   @map("bind_mode")
+  voidedAt     DateTime? @map("voided_at") @db.Timestamptz
+  voidReason   String?   @map("void_reason")
+  replacedBy   String?   @map("replaced_by")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  picks OrderItemPick[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, productId, status])
+  @@index([batchId])
+  @@map("qr_codes")
+}
+
+/// A printed run of blank stickers, e.g. WQ-000101 to WQ-000220.
+model QrBatch {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  number    Int
+  count     Int
+  firstCode String   @map("first_code")
+  lastCode  String   @map("last_code")
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, number])
+  @@map("qr_batches")
+}
+
+/// Quantity taken from one box (or from loose, unstickered stock when qrCodeId is null) for an order line.
+model OrderItemPick {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  orderItemId String    @map("order_item_id") @db.Uuid
+  qrCodeId    String?   @map("qr_code_id") @db.Uuid
+  /// Base units
+  quantity    Decimal   @db.Decimal(19, 4)
+  createdBy   String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  /// Undone by the worker or the order was cancelled: the quantity went back on the sticker
+  releasedAt  DateTime? @map("released_at") @db.Timestamptz
+  /// The bill was posted: the stock deduction now covers this quantity
+  consumedAt  DateTime? @map("consumed_at") @db.Timestamptz
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  qrCode    QrCode?   @relation(fields: [qrCodeId], references: [id])
+
+  @@index([orderItemId])
+  @@index([qrCodeId])
+  @@map("order_item_picks")
 }

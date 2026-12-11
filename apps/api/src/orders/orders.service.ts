@@ -15,14 +15,16 @@ import { IdempotencyService } from '../common/idempotency';
 import { InventoryService } from '../inventory/inventory.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PricingService } from '../pricing/pricing.service';
+import { QrService } from '../qr/qr.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 
-const include = { items: { orderBy: { lineNo: 'asc' } }, events: { orderBy: { createdAt: 'asc' } } } satisfies Prisma.OrderInclude;
+const include = { items: { orderBy: { lineNo: 'asc' }, include: { picks: { where: { releasedAt: null }, orderBy: { createdAt: 'asc' }, include: { qrCode: { select: { code: true } } } } } }, events: { orderBy: { createdAt: 'asc' } } } satisfies Prisma.OrderInclude;
 type Full = Prisma.OrderGetPayload<{ include: typeof include }>;
 type Dec = Prisma.Decimal;
 const f = (v: Dec) => v.toFixed(4);
 
-const isLineDone = (i: { pickedQuantity: Dec; quantity: Dec; isShort: boolean }) => i.pickedQuantity.greaterThanOrEqualTo(i.quantity) || i.isShort;
+// Completeness is judged on base units: exact, whatever unit the line was ordered in
+const isLineDone = (i: { pickedBase: Dec; baseQuantity: Dec; isShort: boolean }) => i.pickedBase.greaterThanOrEqualTo(i.baseQuantity) || i.isShort;
 const lineTotal = (i: { quantity: Dec; unitPrice: Dec; discountPercent: Dec }) => {
   const gross = i.quantity.mul(i.unitPrice);
   return gross.sub(gross.mul(i.discountPercent).div(100)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
@@ -38,6 +40,7 @@ export class OrdersService {
     private readonly invoices: InvoicesService,
     private readonly idempotency: IdempotencyService,
     private readonly notifications: NotificationsService,
+    private readonly qr: QrService,
   ) {}
 
   // ───────────── views ─────────────
@@ -51,12 +54,15 @@ export class OrdersService {
     const name = new Map(users.map((u) => [u.id, u.name]));
     const person = (id: string | null) => (id ? { id, name: name.get(id) ?? 'Unknown' } : null);
     const subtotal = o.items.reduce((s, i) => s.add(lineTotal(i)), dec(0));
+    const baseUnits = await this.baseUnitCodes(tx, o.items.map((i) => i.productId));
     return {
       id: o.id, number: o.number, status: o.status, isUrgent: o.isUrgent, customerId: o.customerId, customerName: customer?.name ?? '',
       notes: o.notes,
       items: o.items.map((i) => ({
         id: i.id, lineNo: i.lineNo, productId: i.productId, sku: i.sku, description: i.description, unitId: i.unitId, unitCode: i.unitCode,
         quantity: f(i.quantity), pickedQuantity: f(i.pickedQuantity), isShort: i.isShort, shortReason: i.shortReason,
+        baseQuantity: f(i.baseQuantity), pickedBase: f(i.pickedBase), baseUnit: baseUnits.get(i.productId) ?? i.unitCode,
+        picks: i.picks.map((k) => ({ id: k.id, code: k.qrCode?.code ?? null, quantity: f(k.quantity) })),
         unitPrice: canSeePrices ? f(i.unitPrice) : null, discountPercent: canSeePrices ? f(i.discountPercent) : null,
         lineTotal: canSeePrices ? f(lineTotal(i)) : null,
       })),
@@ -70,6 +76,13 @@ export class OrdersService {
   }
 
   private canSee = (ctx: RequestContext) => ctx.permissions.has('pricing.read');
+
+  private async baseUnitCodes(tx: Tx, productIds: string[]) {
+    const products = await tx.product.findMany({ where: { id: { in: [...new Set(productIds)] } }, select: { id: true, baseUnitId: true } });
+    const units = await tx.unit.findMany({ where: { id: { in: products.map((p) => p.baseUnitId) } }, select: { id: true, code: true } });
+    const code = new Map(units.map((u) => [u.id, u.code]));
+    return new Map(products.map((p) => [p.id, code.get(p.baseUnitId) ?? '']));
+  }
 
   private async load(tx: Tx, tenantId: string, id: string): Promise<Full> {
     const o = await tx.order.findFirst({ where: { tenantId, id }, include });
@@ -151,6 +164,9 @@ export class OrdersService {
       const o = await this.lock(tx, ctx.tenantId, id);
       if (o.status === 'CANCELLED' || o.status === 'INVOICED') throw new BusinessRuleException('ORDER_NOT_CANCELLABLE', `A ${o.status.toLowerCase()} order cannot be cancelled`);
       await this.inventory.release(tx, ctx, { type: 'order', id });
+      // Everything taken from boxes goes back onto the stickers
+      const openPicks = await tx.orderItemPick.findMany({ where: { tenantId: ctx.tenantId, releasedAt: null, consumedAt: null, orderItem: { orderId: id } } });
+      await this.qr.restorePicks(tx, openPicks);
       await tx.order.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason, version: { increment: 1 } } });
       await this.event(tx, o, ctx.tenantId, 'cancelled', ctx.userId, { reason });
       await this.audit.record(tx, ctx, { action: 'order.cancelled', entityType: 'order', entityId: id, before: { status: o.status }, after: { reason } });
@@ -188,33 +204,86 @@ export class OrdersService {
     if (o.pickerId !== ctx.userId) throw new ForbiddenException({ code: 'NOT_YOUR_ORDER', message: 'Someone else is packing this order' });
   }
 
-  /** Scanning one package QR counts one unit (in the order line's unit) of that product. */
-  async scan(ctx: RequestContext, id: string, input: ScanItemRequest): Promise<{ order: OrderView; matched: { itemId: string; sku: string; description: string } }> {
-    const { updated, item } = await this.prisma.$transaction(async (tx) => {
+  // ───────────── picking ─────────────
+
+  /** Updates a line's packed totals; pickedQuantity is the same amount shown in the line's own unit. */
+  private async syncItem(tx: Tx, item: Full['items'][number], newBase: Dec) {
+    const shown = newBase.mul(item.quantity).div(item.baseQuantity).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+    await tx.orderItem.update({
+      where: { id: item.id },
+      data: { pickedBase: newBase, pickedQuantity: shown, ...(newBase.greaterThanOrEqualTo(item.baseQuantity) ? { isShort: false, shortReason: null } : {}) },
+    });
+  }
+
+  /** Adds to the open pick for this box (or the loose pick) so a box scanned twice shows as one entry. */
+  private async addPick(tx: Tx, ctx: RequestContext, item: Full['items'][number], qrCodeId: string | null, qty: Dec) {
+    const existing = await tx.orderItemPick.findFirst({ where: { orderItemId: item.id, qrCodeId, releasedAt: null, consumedAt: null } });
+    if (existing) await tx.orderItemPick.update({ where: { id: existing.id }, data: { quantity: existing.quantity.add(qty) } });
+    else await tx.orderItemPick.create({ data: { tenantId: ctx.tenantId, orderItemId: item.id, qrCodeId, quantity: qty, createdBy: ctx.userId } });
+    await this.syncItem(tx, item, item.pickedBase.add(qty));
+  }
+
+  /** Stock without a sticker yet that can still be packed by count. Holds the balance lock so two packers cannot both claim it. */
+  private async looseAvailable(tx: Tx, ctx: RequestContext, o: Full, productId: string) {
+    await this.inventory.lockBalance(tx, ctx.tenantId, o.warehouseId, productId);
+    return (await this.qr.breakdown(tx, ctx.tenantId, o.warehouseId, productId)).unstickered;
+  }
+
+  /**
+   * Scanning a sticker takes `quantity` (base units, default: what the order still needs, capped by what is in the box)
+   * from that box. A code that is not a sticker is treated as a product code, which packs loose unlabelled stock
+   * and counts `quantity` in the line's own unit (default 1).
+   */
+  async scan(ctx: RequestContext, id: string, input: ScanItemRequest) {
+    const { updated, item, sticker } = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
       this.assertPacking(o, ctx);
+      const box = await this.qr.lockCode(tx, ctx.tenantId, input.code);
+
+      if (box) {
+        if (box.status === 'BLANK') throw new BusinessRuleException('QR_NOT_BOUND', 'This sticker is not linked to a product yet. Receive the stock first.');
+        if (box.status === 'VOID') throw new BusinessRuleException('QR_VOID', 'This sticker was voided. Use its replacement.');
+        if (box.status === 'EMPTY') throw new BusinessRuleException('QR_EMPTY', 'This box is empty.');
+        const product = await tx.product.findUniqueOrThrow({ where: { id: box.productId! }, select: { id: true, sku: true, name: true } });
+        const lines = o.items.filter((i) => i.productId === product.id);
+        if (!lines.length) throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not on this order`, { sku: product.sku });
+        const target = lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
+        if (!target) throw new BusinessRuleException('ALREADY_COMPLETE', `${product.name} is already fully packed`, { sku: product.sku });
+        const need = target.baseQuantity.sub(target.pickedBase);
+        const qty = input.quantity ? dec(input.quantity) : Prisma.Decimal.min(need, box.remainingQty);
+        if (qty.greaterThan(box.remainingQty)) throw new BusinessRuleException('STICKER_SHORT', `Only ${box.remainingQty.toFixed(0)} left in this box`, { remaining: f(box.remainingQty) });
+        if (qty.greaterThan(need)) throw new BusinessRuleException('OVER_PICK', `Only ${need.toFixed(0)} more needed`, { remaining: f(need) });
+        const left = box.remainingQty.sub(qty);
+        await tx.qrCode.update({ where: { id: box.id }, data: { remainingQty: left, status: left.isZero() ? 'EMPTY' : 'ACTIVE' } });
+        await this.addPick(tx, ctx, target, box.id, qty);
+        return { updated: await this.load(tx, ctx.tenantId, id), item: target, sticker: { code: box.code, taken: f(qty), remainingInBox: f(left) } };
+      }
+
+      // Not a sticker: a product barcode or SKU for loose stock
       const product = await tx.product.findFirst({
         where: { tenantId: ctx.tenantId, OR: [{ barcodes: { some: { code: input.code } } }, { sku: input.code.toUpperCase() }] },
         select: { id: true, sku: true, name: true },
       });
-      if (!product) throw new NotFoundException({ code: 'UNKNOWN_CODE', message: 'This code does not match any product' });
+      if (!product) throw new NotFoundException({ code: 'UNKNOWN_CODE', message: 'This code does not match any product or sticker' });
       const lines = o.items.filter((i) => i.productId === product.id);
       if (!lines.length) throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not on this order`, { sku: product.sku });
-      const qty = dec(input.quantity ?? 1);
-      const target = lines.find((l) => l.pickedQuantity.lessThan(l.quantity));
+      const target = lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
       if (!target) throw new BusinessRuleException('ALREADY_COMPLETE', `${product.name} is already fully packed`, { sku: product.sku });
-      const remaining = target.quantity.sub(target.pickedQuantity);
-      if (qty.greaterThan(remaining)) throw new BusinessRuleException('OVER_PICK', `Only ${remaining.toFixed(0)} more ${target.unitCode} of ${product.name} needed`, { remaining: f(remaining) });
-      const picked = target.pickedQuantity.add(qty);
-      // Reaching the full quantity clears an earlier "short" flag
-      await tx.orderItem.update({ where: { id: target.id }, data: { pickedQuantity: picked, ...(picked.greaterThanOrEqualTo(target.quantity) ? { isShort: false, shortReason: null } : {}) } });
-      return { updated: await this.load(tx, ctx.tenantId, id), item: target };
+      const need = target.baseQuantity.sub(target.pickedBase);
+      const qty = dec(input.quantity ?? 1).mul(target.baseQuantity).div(target.quantity);
+      if (qty.greaterThan(need)) throw new BusinessRuleException('OVER_PICK', `Only ${need.toFixed(0)} more needed`, { remaining: f(need) });
+      const loose = await this.looseAvailable(tx, ctx, o, product.id);
+      if (qty.greaterThan(loose)) {
+        throw new BusinessRuleException('NEEDS_STICKER', `Only ${loose.lessThan(0) ? 0 : loose.toFixed(0)} of ${product.name} can be packed without a sticker. Scan the box sticker.`, { looseAvailable: f(loose) });
+      }
+      await this.addPick(tx, ctx, target, null, qty);
+      return { updated: await this.load(tx, ctx.tenantId, id), item: target, sticker: null };
     });
     await this.announce(ctx.tenantId, 'order.updated', updated, ctx); // progress hint for other screens; no inbox entry or push
-    return { order: await this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx)), matched: { itemId: item.id, sku: item.sku, description: item.description } };
+    return { order: await this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx)), matched: { itemId: item.id, sku: item.sku, description: item.description }, sticker };
   }
 
-  /** Type in a count, or undo a wrong scan. */
+  /** Type in a count (in the line's unit). Raising it packs loose stock; lowering it puts quantity back on the boxes, newest first. */
   async setPicked(ctx: RequestContext, id: string, itemId: string, quantity: string): Promise<OrderView> {
     const updated = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
@@ -223,7 +292,41 @@ export class OrdersService {
       if (!item) throw new NotFoundException('Order line not found');
       const q = dec(quantity);
       if (q.greaterThan(item.quantity)) throw new BusinessRuleException('OVER_PICK', `The order only needs ${item.quantity.toFixed(0)} ${item.unitCode}`);
-      await tx.orderItem.update({ where: { id: itemId }, data: { pickedQuantity: q, ...(q.greaterThanOrEqualTo(item.quantity) ? { isShort: false, shortReason: null } : {}) } });
+      const target = q.mul(item.baseQuantity).div(item.quantity).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+      const current = item.pickedBase;
+      if (target.greaterThan(current)) {
+        const diff = target.sub(current);
+        const loose = await this.looseAvailable(tx, ctx, o, item.productId);
+        if (diff.greaterThan(loose)) throw new BusinessRuleException('NEEDS_STICKER', `Only ${loose.lessThan(0) ? 0 : loose.toFixed(0)} can be packed without a sticker. Scan the box sticker.`, { looseAvailable: f(loose) });
+        await this.addPick(tx, ctx, item, null, diff);
+      } else if (target.lessThan(current)) {
+        let excess = current.sub(target);
+        const picks = await tx.orderItemPick.findMany({ where: { orderItemId: item.id, releasedAt: null, consumedAt: null }, orderBy: { createdAt: 'desc' } });
+        for (const pk of picks) {
+          if (!excess.greaterThan(0)) break;
+          const take = Prisma.Decimal.min(pk.quantity, excess);
+          await this.qr.restorePicks(tx, [pk], new Map([[pk.id, take]]));
+          excess = excess.sub(take);
+        }
+        await this.syncItem(tx, item, target);
+      }
+      return this.load(tx, ctx.tenantId, id);
+    });
+    await this.announce(ctx.tenantId, 'order.updated', updated, ctx);
+    return this.view(this.prisma, ctx.tenantId, updated, this.canSee(ctx));
+  }
+
+  /** Undo one scan: the quantity goes back on that box. */
+  async undoPick(ctx: RequestContext, id: string, pickId: string): Promise<OrderView> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const o = await this.lock(tx, ctx.tenantId, id);
+      this.assertPacking(o, ctx);
+      const pick = await tx.orderItemPick.findFirst({ where: { id: pickId, tenantId: ctx.tenantId, releasedAt: null, consumedAt: null, orderItem: { orderId: id } } });
+      if (!pick) throw new NotFoundException({ code: 'PICK_NOT_FOUND', message: 'That scan is not on this order any more' });
+      const item = o.items.find((i) => i.id === pick.orderItemId)!;
+      if (pick.qrCodeId) await tx.$queryRaw`SELECT id FROM qr_codes WHERE id = ${pick.qrCodeId}::uuid FOR UPDATE`;
+      await this.qr.restorePicks(tx, [pick]);
+      await this.syncItem(tx, item, item.pickedBase.sub(pick.quantity));
       return this.load(tx, ctx.tenantId, id);
     });
     await this.announce(ctx.tenantId, 'order.updated', updated, ctx);
@@ -236,7 +339,7 @@ export class OrdersService {
       this.assertPacking(o, ctx);
       const item = o.items.find((i) => i.id === itemId);
       if (!item) throw new NotFoundException('Order line not found');
-      if (item.pickedQuantity.greaterThanOrEqualTo(item.quantity)) throw new BusinessRuleException('NOT_SHORT', 'This line is already fully packed');
+      if (item.pickedBase.greaterThanOrEqualTo(item.baseQuantity)) throw new BusinessRuleException('NOT_SHORT', 'This line is already fully packed');
       await tx.orderItem.update({ where: { id: itemId }, data: { isShort: true, shortReason: reason } });
       await this.event(tx, o, ctx.tenantId, 'shortage', ctx.userId, { sku: item.sku, ordered: f(item.quantity), packed: f(item.pickedQuantity), reason });
       return this.load(tx, ctx.tenantId, id);
@@ -251,14 +354,15 @@ export class OrdersService {
       const o = await this.lock(tx, ctx.tenantId, id);
       this.assertPacking(o, ctx);
       const open = o.items.filter((i) => !isLineDone(i));
+      const baseUnits = await this.baseUnitCodes(tx, o.items.map((i) => i.productId));
       if (open.length) {
         throw new BusinessRuleException('INCOMPLETE_ORDER', `${open.length} item${open.length === 1 ? ' is' : 's are'} not packed yet`, {
-          open: open.map((i) => ({ itemId: i.id, sku: i.sku, description: i.description, needed: f(i.quantity.sub(i.pickedQuantity)), unit: i.unitCode })),
+          open: open.map((i) => ({ itemId: i.id, sku: i.sku, description: i.description, needed: f(i.baseQuantity.sub(i.pickedBase)), unit: baseUnits.get(i.productId) ?? i.unitCode })),
         });
       }
-      if (o.items.every((i) => i.pickedQuantity.isZero())) throw new BusinessRuleException('NOTHING_PACKED', 'Nothing has been packed. Ask the owner to cancel this order.');
+      if (o.items.every((i) => i.pickedBase.isZero())) throw new BusinessRuleException('NOTHING_PACKED', 'Nothing has been packed. Ask the owner to cancel this order.');
       await tx.order.update({ where: { id }, data: { status: 'READY', readyAt: new Date(), version: { increment: 1 } } });
-      const shorts = o.items.filter((i) => i.isShort && i.pickedQuantity.lessThan(i.quantity));
+      const shorts = o.items.filter((i) => i.isShort && i.pickedBase.lessThan(i.baseQuantity));
       await this.event(tx, o, ctx.tenantId, 'ready', ctx.userId, shorts.length ? { shortLines: shorts.length } : undefined);
       await this.audit.record(tx, ctx, { action: 'order.ready', entityType: 'order', entityId: id, after: { shortLines: shorts.length } });
       return this.load(tx, ctx.tenantId, id);
@@ -275,11 +379,18 @@ export class OrdersService {
     const { invoice, order } = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
       if (o.status !== 'READY') throw new BusinessRuleException('ORDER_NOT_READY', o.status === 'INVOICED' ? 'This order already has a bill' : 'The order must be packed and ready before billing');
+      const products = await tx.product.findMany({ where: { id: { in: o.items.map((i) => i.productId) } }, select: { id: true, baseUnitId: true } });
+      const baseUnitOf = new Map(products.map((p) => [p.id, p.baseUnitId]));
       const inv = await this.invoices.createDraftFromOrder(tx, ctx, {
         orderId: id, customerId: o.customerId, notes: o.notes ?? undefined,
-        items: o.items.filter((i) => i.pickedQuantity.greaterThan(0)).map((i) => ({
-          productId: i.productId, unitId: i.unitId, quantity: f(i.pickedQuantity), unitPrice: f(i.unitPrice), discountPercent: f(i.discountPercent),
-        })),
+        items: o.items.filter((i) => i.pickedBase.greaterThan(0)).map((i) => {
+          const factor = i.baseQuantity.div(i.quantity);
+          // Whole boxes bill in the ordered unit; a part box bills per base unit so quantities and stock stay exact
+          if (i.pickedBase.mod(factor).isZero()) {
+            return { productId: i.productId, unitId: i.unitId, quantity: f(i.pickedBase.div(factor)), unitPrice: f(i.unitPrice), discountPercent: f(i.discountPercent) };
+          }
+          return { productId: i.productId, unitId: baseUnitOf.get(i.productId)!, quantity: f(i.pickedBase), unitPrice: f(i.unitPrice.div(factor)), discountPercent: f(i.discountPercent) };
+        }),
       });
       if (post) await this.invoices.postInTx(tx, ctx, inv.id);
       await tx.order.update({ where: { id }, data: { status: 'INVOICED', invoiceId: inv.id, version: { increment: 1 } } });

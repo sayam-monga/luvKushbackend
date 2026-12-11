@@ -9,6 +9,7 @@ import { Ctx, RequestContext, RequirePermissions } from '../common/context';
 import { ZodPipe } from '../common/zod.pipe';
 import { InventoryModule } from '../inventory/inventory.module';
 import { PricingModule } from '../pricing/pricing.module';
+import { QrModule } from '../qr/qr.module';
 import { OrdersService } from './orders.service';
 
 const startRequest = z.object({ takeover: z.boolean().default(false) });
@@ -48,6 +49,9 @@ export class OrdersController {
     return this.orders.setPicked(ctx, id, itemId, body.quantity);
   }
 
+  @Post(':id/picks/:pickId/undo') @HttpCode(200) @RequirePermissions('warehouse.pick')
+  undoPick(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Param('pickId', ParseUUIDPipe) pickId: string) { return this.orders.undoPick(ctx, id, pickId); }
+
   @Post(':id/items/:itemId/short') @HttpCode(200) @RequirePermissions('warehouse.pick')
   short(@Ctx() ctx: RequestContext, @Param('id', ParseUUIDPipe) id: string, @Param('itemId', ParseUUIDPipe) itemId: string, @Body(new ZodPipe(reportShortRequest)) body: z.infer<typeof reportShortRequest>) {
     return this.orders.reportShort(ctx, id, itemId, body.reason);
@@ -62,5 +66,5 @@ export class OrdersController {
   }
 }
 
-@Module({ imports: [BillingModule, InventoryModule, PricingModule], controllers: [OrdersController], providers: [OrdersService] })
+@Module({ imports: [BillingModule, InventoryModule, PricingModule, QrModule], controllers: [OrdersController], providers: [OrdersService] })
 export class OrdersModule {}

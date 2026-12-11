@@ -54,6 +54,12 @@ export interface OrderItemView {
   pickedQuantity: string;
   isShort: boolean;
   shortReason: string | null;
+  /** Exact figures in the product's base unit (e.g. pieces); packing is judged on these */
+  baseQuantity: string;
+  pickedBase: string;
+  baseUnit: string;
+  /** What was taken, box by box. code is null for loose stock packed by count. */
+  picks: { id: string; code: string | null; quantity: string }[];
   /** Prices are null for users without pricing access (warehouse workers). */
   unitPrice: string | null;
   discountPercent: string | null;
