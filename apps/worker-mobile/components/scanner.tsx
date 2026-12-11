@@ -16,21 +16,29 @@ export interface ScanOutcome { ok: boolean; title: string; message?: string }
  * caller's job so each screen decides what counts as success. Typing a code is always possible
  * (damaged label, camera denied, browser preview).
  */
-export function ScannerModal({ open, onClose, onCode, title, children, doneLabel = 'Done' }: {
-  open: boolean; onClose: () => void; onCode: (code: string) => Promise<ScanOutcome>; title: string; children?: ReactNode; doneLabel?: string;
+export function ScannerModal({ open, onClose, onCode, title, children, doneLabel = 'Done', hint = 'Point the camera at a package label.', panel, outcome: outcomeProp, onOutcome }: {
+  open: boolean; onClose: () => void; onCode: (code: string) => Promise<ScanOutcome | null>; title: string; children?: ReactNode; doneLabel?: string; hint?: string;
+  /** A confirm panel (quantity, Confirm) that replaces the controls under the camera and pauses scanning until it is dismissed. */
+  panel?: ReactNode;
+  /** Controlled result banner (so a confirm panel can report its outcome after the scan call returned). Uncontrolled when omitted. */
+  outcome?: ScanOutcome | null; onOutcome?: (o: ScanOutcome | null) => void;
 }) {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
-  const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
+  const [innerOutcome, setInnerOutcome] = useState<ScanOutcome | null>(null);
+  const outcome = outcomeProp !== undefined ? outcomeProp : innerOutcome;
+  const setOutcome = onOutcome ?? setInnerOutcome;
   const [manual, setManual] = useState('');
   const guard = useRef(createScanGuard()).current;
   const busy = useRef(false);
+  const panelUp = useRef(false);
+  panelUp.current = !!panel;
 
-  useEffect(() => { if (!open) { guard.reset(); setOutcome(null); setManual(''); } }, [open, guard]);
+  useEffect(() => { if (!open) { guard.reset(); setOutcome(null); setManual(''); } }, [open, guard]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handle = async (raw: string) => {
     const code = raw.trim();
-    if (!code || busy.current || !guard.accept(code)) return;
+    if (!code || busy.current || panelUp.current || !guard.accept(code)) return;
     busy.current = true;
     try { setOutcome(await onCode(code)); } finally { busy.current = false; }
   };
@@ -60,13 +68,16 @@ export function ScannerModal({ open, onClose, onCode, title, children, doneLabel
             </View>
           )}
         </View>
+        {panel ? (
+          <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12), backgroundColor: colors.black }}>{panel}</View>
+        ) : (
         <View style={{ paddingHorizontal: 16, paddingTop: 12, gap: 10, paddingBottom: Math.max(insets.bottom, 12), backgroundColor: colors.black }}>
           {outcome ? (
             <View accessibilityRole="alert" style={{ borderRadius: radius, padding: 14, backgroundColor: outcome.ok ? colors.accent : colors.danger, gap: 2 }}>
               <T v="h2" weight="bold" color={colors.white}>{outcome.title}</T>
               {outcome.message ? <T color={colors.white}>{outcome.message}</T> : null}
             </View>
-          ) : <T color="#A1A1AA">Point the camera at a package label.</T>}
+          ) : <T color="#A1A1AA">{hint}</T>}
           {children}
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}>
@@ -77,6 +88,7 @@ export function ScannerModal({ open, onClose, onCode, title, children, doneLabel
           </View>
           <Button label={doneLabel} variant="primary" onPress={onClose} />
         </View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   );

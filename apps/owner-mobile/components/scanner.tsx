@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { X } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, TOUCH } from '../lib/theme';
@@ -29,6 +29,9 @@ export function ScannerModal({
   const [manual, setManual] = useState('');
   const [busy, setBusy] = useState(false);
   const last = useRef<{ code: string; at: number } | null>(null);
+
+  // A reopened scanner must not show the previous scan's outcome
+  useEffect(() => { if (open) { setResult(null); setManual(''); last.current = null; } }, [open]);
 
   const handle = async (raw: string) => {
     const code = raw.trim();

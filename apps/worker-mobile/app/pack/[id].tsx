@@ -2,18 +2,23 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
 import { useScreenAwake } from '../../lib/awake';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Minus, Plus, ScanLine, X } from 'lucide-react-native';
+import { ScanLine, X } from 'lucide-react-native';
 import { useCallback, useEffect, useReducer, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PackLine } from '../../components/pack-line';
-import { ScannerModal } from '../../components/scanner';
+import { PanelCard, QtyAdjust } from '../../components/qty-adjust';
+import { ReplaceStickerFlow } from '../../components/replace-sticker';
+import { ScannerModal, type ScanOutcome } from '../../components/scanner';
 import { Banner, Button, card, Centered, Input, Sheet, T, Tag, ProgressBar } from '../../components/ui';
 import { ApiError, errorMessage } from '../../lib/api/client';
 import { openLinesFromError, type OpenLine } from '../../lib/api/errors';
-import { ordersApi } from '../../lib/api/endpoints';
+import { ordersApi, qrApi } from '../../lib/api/endpoints';
 import { useAuth } from '../../lib/auth';
-import { canMarkReady, initialPackState, lineState, orderProgress, packReducer, qty, readySummary, scanErrorBanner } from '../../lib/packing';
+import { canMarkReady, initialPackState, lineState, looseLines, needText, orderProgress, packReducer, packedText, pickLabel, qty, readySummary, scanErrorBanner } from '../../lib/packing';
+import { settings } from '../../lib/settings';
+import { clampTake, initialTake, maxTake, parseTypedTake, takeToApi } from '../../lib/take';
+import type { QrView } from '@wholesaleos/contracts';
 import { onOrderEvent } from '../../lib/realtime';
 import { feedback } from '../../lib/sound';
 import { colors, hairline, radius } from '../../lib/theme';
@@ -36,6 +41,10 @@ export default function PackScreen() {
   const [openList, setOpenList] = useState<OpenLine[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
+  // Sticker scanned and waiting for "how many do I take" (skipped by the Quick scan setting)
+  const [take, setTake] = useState<{ view: QrView; value: number } | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const o = q.data;
 
   const setOrder = useCallback((next: OrderView) => qc.setQueryData(key, next), [qc, id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -49,27 +58,76 @@ export default function PackScreen() {
   // Only trust a status fetched after this screen opened: the cached copy from the detail screen may still say PENDING
   useEffect(() => { if (q.isFetchedAfterMount && o?.status === 'PENDING') router.replace(`/order/${id}`); }, [q.isFetchedAfterMount, o?.status, id, router]);
 
-  const onCode = async (code: string) => {
+  /** POST the scan. quantity omitted: the server takes what the line needs, capped by the box. */
+  const postScan = async (code: string, quantity?: number): Promise<ScanOutcome> => {
     try {
-      const r = await ordersApi.scan(id, code);
+      const r = await ordersApi.scan(id, code, quantity === undefined ? undefined : takeToApi(quantity));
       setOrder(r.order);
       dispatch({ type: 'scan_ok', matched: r.matched });
       feedback.success();
       const line = r.order.items.find((i) => i.id === r.matched.itemId);
-      return { ok: true, title: r.matched.description, message: line ? `${qty(line.pickedQuantity)} of ${qty(line.quantity)} ${line.unitCode} packed` : undefined };
+      const took = r.sticker ? `Took ${qty(r.sticker.taken)}, ${qty(r.sticker.remainingInBox)} left in the box` : r.matched.description;
+      return { ok: true, title: took, message: line ? `${r.matched.description}: ${packedText(line)} packed` : undefined };
     } catch (e) {
       const code2 = e instanceof ApiError ? e.code : 'SCAN_FAILED';
       const msg = e instanceof ApiError ? e.message : errorMessage(e);
-      dispatch({ type: 'scan_error', code: code2, message: msg });
+      const body = e instanceof ApiError ? e.body : {};
+      dispatch({ type: 'scan_error', code: code2, message: msg, body });
       if (code2 === 'ORDER_NOT_BEING_PACKED' && /cancel/i.test(msg)) return { ok: false, title: 'Order cancelled', message: 'Stop packing' };
       feedback.error();
-      const b = scanErrorBanner(code2, msg);
+      const b = scanErrorBanner(code2, msg, body);
       return { ok: false, title: b.title, message: b.message };
     }
   };
 
+  const failScan = (code: string, message: string, body = {}): ScanOutcome => {
+    dispatch({ type: 'scan_error', code, message, body });
+    feedback.error();
+    const b = scanErrorBanner(code, message, body);
+    return { ok: false, title: b.title, message: b.message };
+  };
+
+  /**
+   * Every scan must be a box sticker: an order is never completed on loose barcodes. The lookup also gives the take sheet its numbers.
+   * Quick scan only skips the sheet (the server then takes what the line needs, capped by the box).
+   */
+  const onCode = async (code: string): Promise<ScanOutcome | null> => {
+    setOutcome(null);
+    const prefs = settings();
+    if (!prefs.isLoaded()) await prefs.load();
+    let view: QrView;
+    try { view = await qrApi.get(code, id); } catch (e) {
+      if (e instanceof ApiError && e.code === 'UNKNOWN_QR') return failScan('UNKNOWN_QR', e.message);
+      if (e instanceof ApiError) return failScan(e.code, e.message, e.body);
+      return failScan('SCAN_FAILED', errorMessage(e));
+    }
+    if (view.status === 'ACTIVE' && view.forOrder && !prefs.getQuickScan()) {
+      setTake({ view, value: initialTake(view.forOrder.suggested, view.remainingQty, view.forOrder.needed) });
+      return null;
+    }
+    // Not usable (blank, void, empty, wrong item, line complete) or quick scan: the server decides and words the error
+    return postScan(code);
+  };
+
+  const confirmTake = async () => {
+    if (!take) return;
+    const { view, value } = take;
+    setBusy(true);
+    const r = await postScan(view.code, value);
+    setBusy(false);
+    setTake(null);
+    setOutcome(r);
+  };
+
   const tryReady = async () => {
     if (!o) return;
+    const loose = looseLines(o.items);
+    if (loose.length) {
+      feedback.error();
+      setError(`Packed without a sticker: ${loose.map((l) => l.description).join(', ')}. Undo it and scan the box sticker.`);
+      return;
+    }
+    setError(null);
     if (canMarkReady(o.items)) { setConfirmReady(true); return; }
     // Tapped early: let the server say what is open (single source of truth)
     setBusy(true); setError(null);
@@ -117,6 +175,27 @@ export default function PackScreen() {
   const line = o.items.find((i) => i.id === lineId) ?? null;
   const summary = readySummary(o.items);
 
+  const takeLine = take?.view.forOrder ? o.items.find((i) => i.id === take.view.forOrder!.itemId) ?? null : null;
+  const takeMax = take?.view.forOrder ? maxTake(take.view.remainingQty, take.view.forOrder.needed) : 0;
+  const takeUnit = take?.view.baseUnit ?? takeLine?.baseUnit ?? '';
+  const takePanel = take && take.view.forOrder ? (
+    <PanelCard>
+      <View style={{ gap: 2 }}>
+        <T v="label" color={colors.muted}>Box {take.view.code}</T>
+        <T v="h2">{take.view.productName}</T>
+      </View>
+      <View style={[card, { padding: 12, gap: 4, backgroundColor: colors.bg }]}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><T color={colors.text2}>In this box</T><T weight="bold">{qty(take.view.remainingQty)} {takeUnit}</T></View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><T color={colors.text2}>Order still needs</T><T weight="bold">{qty(take.view.forOrder.needed)} {takeUnit}</T></View>
+      </View>
+      <T weight="semibold" color={colors.text2}>Take</T>
+      <QtyAdjust label="Take" unit={takeUnit} value={take.value} parse={(t) => parseTypedTake(t, takeMax)}
+        onChange={(n) => setTake({ ...take, value: clampTake(n, takeMax) })} canDec={take.value > 1} canInc={take.value < takeMax} />
+      <Button label={`Confirm: take ${qty(take.value)} ${takeUnit}`} variant="primary" size="xl" loading={busy} onPress={() => { void confirmTake(); }} />
+      <Button label="Cancel" onPress={() => setTake(null)} />
+    </PanelCard>
+  ) : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 16, paddingBottom: 12, backgroundColor: colors.surface, borderBottomWidth: hairline, borderBottomColor: colors.border, gap: 8 }}>
@@ -159,21 +238,24 @@ export default function PackScreen() {
         <Button label="ORDER READY" variant={ready ? 'primary' : 'secondary'} loading={busy && !confirmReady} onPress={() => { void tryReady(); }} />
       </View>
 
-      <ScannerModal open={scanning} onClose={() => { setScanning(false); dispatch({ type: 'dismiss_banner' }); }} onCode={onCode} title="Scan items">
+      <ScannerModal open={scanning} onClose={() => { setScanning(false); setTake(null); setOutcome(null); dispatch({ type: 'dismiss_banner' }); }} onCode={onCode} title="Scan box stickers"
+        hint="Scan the sticker on the box." outcome={outcome} onOutcome={setOutcome} panel={takePanel}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <T weight="bold" color={colors.white}>{prog.finished} of {prog.total} lines</T>
           <T color="#A1A1AA">{ps.scanCount} scanned</T>
         </View>
       </ScannerModal>
 
-      {line ? <LineSheet key={line.id} orderId={id} line={line} onClose={() => setLineId(null)} onOrder={setOrder} /> : null}
+      <ReplaceStickerFlow open={replacing} onClose={() => { setReplacing(false); void q.refetch(); }} />
+
+      {line ? <LineSheet key={line.id} orderId={id} line={line} onClose={() => setLineId(null)} onOrder={setOrder} onReplace={() => { setLineId(null); setReplacing(true); }} /> : null}
 
       <Sheet open={confirmReady} onClose={() => setConfirmReady(false)} title="Order ready?">
         <T color={colors.text2}>{o.number} for {o.customerName}</T>
         <View style={[card, { padding: 14, gap: 6 }]}>
           <T weight="bold">{summary.packed.length} {summary.packed.length === 1 ? 'line' : 'lines'} fully packed</T>
           {summary.short.length ? <T weight="bold" color={colors.urgent}>{summary.short.length} {summary.short.length === 1 ? 'line' : 'lines'} short</T> : null}
-          {summary.short.map((i) => <T key={i.id} v="small" color={colors.urgent}>{i.description}: {qty(i.pickedQuantity)} of {qty(i.quantity)} {i.unitCode} ({i.shortReason})</T>)}
+          {summary.short.map((i) => <T key={i.id} v="small" color={colors.urgent}>{i.description}: {qty(i.pickedBase)} of {qty(i.baseQuantity)} {i.baseUnit} ({i.shortReason})</T>)}
         </View>
         {error ? <Banner tone="error" title={error} /> : null}
         <Button label="Order ready" variant="primary" size="xl" loading={busy} onPress={() => { void doReady(); }} />
@@ -194,43 +276,50 @@ export default function PackScreen() {
   );
 }
 
-/** Manual count (stepper or typed) and "Can't find all of it" for one line. */
-function LineSheet({ orderId, line, onClose, onOrder }: { orderId: string; line: OrderItemView; onClose: () => void; onOrder: (o: OrderView) => void }) {
-  const need = Number(line.quantity);
-  const [value, setValue] = useState(Number(line.pickedQuantity));
-  const [typed, setTyped] = useState(String(Number(line.pickedQuantity)));
+/** One line: what was taken from which box (with Undo per pick), "Can't find all of it", and "Sticker damaged?". */
+function LineSheet({ orderId, line, onClose, onOrder, onReplace }: { orderId: string; line: OrderItemView; onClose: () => void; onOrder: (o: OrderView) => void; onReplace: () => void }) {
   const [shortMode, setShortMode] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [other, setOther] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const clamp = (n: number) => Math.max(0, Math.min(need, Math.floor(n)));
-  const set = (n: number) => { const v = clamp(n); setValue(v); setTyped(String(v)); };
   const state = lineState(line);
+  const picks = line.picks.filter((p) => Number(p.quantity) > 0);
 
-  const run = async (fn: () => Promise<OrderView>) => {
-    setBusy(true); setError(null);
-    try { onOrder(await fn()); feedback.success(); onClose(); } catch (e) { feedback.error(); setError(errorMessage(e)); } finally { setBusy(false); }
+  const undo = async (pickId: string) => {
+    setBusy(pickId); setError(null);
+    try { onOrder(await ordersApi.undoPick(orderId, pickId)); feedback.success(); } catch (e) { feedback.error(); setError(errorMessage(e)); } finally { setBusy(null); }
+  };
+  const markShort = async () => {
+    setBusy('short'); setError(null);
+    try { onOrder(await ordersApi.short(orderId, line.id, reasonText!)); feedback.success(); onClose(); } catch (e) { feedback.error(); setError(errorMessage(e)); } finally { setBusy(null); }
   };
   const reasonText = reason === 'Other' ? other.trim() : reason;
 
   return (
     <Sheet open onClose={onClose} title={line.description}>
-      <T color={colors.muted}>{line.sku}  ·  Pack {qty(need)} {line.unitCode}</T>
+      <T color={colors.muted}>{line.sku}  ·  {needText(line)}</T>
       {!shortMode ? (
         <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Fewer" onPress={() => set(value - 1)} style={stepper}><Minus size={32} color={colors.text} /></Pressable>
-            <View style={{ alignItems: 'center' }}>
-              <T v="display" weight="bold" style={{ fontSize: 56, lineHeight: 60 }}>{value}</T>
-              <T color={colors.muted}>of {qty(need)} {line.unitCode}</T>
+          <View style={[card, { padding: 14, gap: 4 }]}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <T v="label" color={colors.muted}>Packed</T>
+              <T v="h2" weight="bold" color={state === 'done' ? colors.accent : colors.text}>{packedText(line)}</T>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="More" onPress={() => set(value + 1)} style={stepper}><Plus size={32} color={colors.text} /></Pressable>
+            {picks.length === 0 ? <T color={colors.muted} style={{ paddingVertical: 8 }}>Nothing taken yet. Scan a box sticker.</T> : null}
+            {picks.map((p) => (
+              <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <View style={{ flex: 1 }}>
+                  <T weight="semibold" color={p.code ? colors.text : colors.danger}>{p.code ? pickLabel(p) : 'No sticker'}</T>
+                  <T v="small" color={colors.muted}>{qty(p.quantity)} {line.baseUnit}</T>
+                </View>
+                <Button label="Undo" accessibilityLabel={`Undo ${pickLabel(p)}`} loading={busy === p.id} disabled={busy !== null} onPress={() => { void undo(p.id); }} style={{ minHeight: 48 }} />
+              </View>
+            ))}
           </View>
-          <Input label="Type count" value={typed} keyboardType="number-pad" onChangeText={(t) => { setTyped(t.replace(/[^0-9]/g, '')); if (t) setValue(clamp(Number(t.replace(/[^0-9]/g, '')))); }} />
           {error ? <Banner tone="error" title={error} /> : null}
-          <Button label={`Save ${value} ${line.unitCode} packed`} variant="primary" loading={busy} disabled={value === Number(line.pickedQuantity)} onPress={() => { void run(() => ordersApi.setPicked(orderId, line.id, value)); }} />
           {state !== 'done' ? <Button label="Can't find all of it" variant="secondary" onPress={() => setShortMode(true)} /> : null}
+          <Button label="Sticker damaged?" variant="secondary" onPress={onReplace} />
         </>
       ) : (
         <>
@@ -245,12 +334,10 @@ function LineSheet({ orderId, line, onClose, onOrder }: { orderId: string; line:
           </View>
           {reason === 'Other' ? <Input label="Reason" value={other} onChangeText={setOther} placeholder="What happened?" /> : null}
           {error ? <Banner tone="error" title={error} /> : null}
-          <Button label="Mark short" variant="danger" disabled={!reasonText || reasonText.length < 2} loading={busy} onPress={() => { void run(() => ordersApi.short(orderId, line.id, reasonText!)); }} />
+          <Button label="Mark short" variant="danger" disabled={!reasonText || reasonText.length < 2} loading={busy === 'short'} onPress={() => { void markShort(); }} />
           <Button label="Back" onPress={() => setShortMode(false)} />
         </>
       )}
     </Sheet>
   );
 }
-
-const stepper = { width: 80, height: 80, borderRadius: radius, borderWidth: 2, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface } as const;

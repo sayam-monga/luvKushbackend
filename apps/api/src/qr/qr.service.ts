@@ -66,7 +66,9 @@ export class QrService {
   async batchCodes(ctx: RequestContext, batchId: string) {
     const b = await this.prisma.qrBatch.findFirst({ where: { id: batchId, tenantId: ctx.tenantId } });
     if (!b) throw new NotFoundException('Batch not found');
-    const codes = await this.prisma.qrCode.findMany({ where: { tenantId: ctx.tenantId, batchId }, orderBy: { code: 'asc' }, select: { code: true, status: true } });
+    const codes = await this.prisma.qrCode.findMany({ where: { tenantId: ctx.tenantId, batchId }, select: { code: true, status: true } });
+    // Codes grow past six digits; numeric order keeps a reprinted sheet in the original sequence.
+    codes.sort((a, b) => Number(a.code.slice(CODE_PREFIX.length)) - Number(b.code.slice(CODE_PREFIX.length)));
     return { batch: await this.batchView(this.prisma, b), codes };
   }
 

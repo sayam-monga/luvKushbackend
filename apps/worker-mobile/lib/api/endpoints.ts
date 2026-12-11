@@ -1,4 +1,4 @@
-import type { LoginResponse, OrderSummary, OrderView, StockRow } from '@wholesaleos/contracts';
+import type { LoginResponse, OrderSummary, OrderView, QrView, StockRow } from '@wholesaleos/contracts';
 import { clientPlatform } from '../platform';
 import { api } from './client';
 
@@ -7,6 +7,13 @@ export interface Paged<T> { items: T[]; page: number; pageSize: number; total: n
 export interface ProductLite {
   id: string; sku: string; name: string; baseUnitId: string; barcodes: string[];
   units: { unitId: string; unitCode: string; conversionFactor: string; isBase: boolean }[];
+}
+
+export interface ScanResult {
+  order: OrderView;
+  matched: { itemId: string; sku: string; description: string };
+  /** null when loose stock (no sticker) was packed */
+  sticker: { code: string; taken: string; remainingInBox: string } | null;
 }
 
 export const authApi = {
@@ -20,8 +27,10 @@ export const ordersApi = {
   mine: () => api.get<Paged<OrderSummary>>('/orders', { mine: true, statuses: 'READY,INVOICED', pageSize: 50 }),
   get: (id: string) => api.get<OrderView>(`/orders/${id}`),
   start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
-  scan: (id: string, code: string) => api.post<{ order: OrderView; matched: { itemId: string; sku: string; description: string } }>(`/orders/${id}/scan`, { code, quantity: '1' }),
-  setPicked: (id: string, itemId: string, quantity: number) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity: String(quantity) }),
+  /** quantity omitted: the server takes what the line still needs, capped by the box (quick scan). Non-sticker barcodes pass '1' (one package of loose stock). */
+  scan: (id: string, code: string, quantity?: string) =>
+    api.post<ScanResult>(`/orders/${id}/scan`, quantity === undefined ? { code } : { code, quantity }),
+  undoPick: (id: string, pickId: string) => api.post<OrderView>(`/orders/${id}/picks/${pickId}/undo`),
   short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),
   ready: (id: string) => api.post<OrderView>(`/orders/${id}/ready`),
 };
@@ -41,4 +50,14 @@ export const inventoryApi = {
 export const devicesApi = {
   register: (pushToken: string, platform: 'ios' | 'android') => api.post<void>('/devices', { pushToken, platform }),
   unregister: (pushToken: string) => api.del<void>('/devices', { pushToken }),
+};
+
+export const qrApi = {
+  /** With orderId the reply carries forOrder (which line, how many are needed, how many to suggest). */
+  get: (code: string, orderId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId }),
+  /** One idempotency key per submission, reused on retry, so a double tap or a lost reply books the box once. */
+  bind: (code: string, productId: string, quantity: number, idempotencyKey: string) =>
+    api.post<QrView>(`/qr/${encodeURIComponent(code)}/bind`, { productId, quantity: String(quantity), mode: 'RECEIVE' }, { idempotencyKey }),
+  void: (code: string, reason: string, replaceWithCode?: string) =>
+    api.post<QrView>(`/qr/${encodeURIComponent(code)}/void`, replaceWithCode ? { reason, replaceWithCode } : { reason }),
 };

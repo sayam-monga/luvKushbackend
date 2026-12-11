@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useQueries } from '@tanstack/react-query';
 import { Printer, X } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
@@ -159,8 +160,13 @@ function LabelsPage() {
     <div>
       <style>{`@media print { ${pageCss} }`}</style>
       <PageHeader
-        title="QR labels"
-        subtitle="Stick one label on every package. Scanning it in the worker app counts one package."
+        title="Product labels"
+        subtitle={
+          <>
+            These labels identify a product (for shelves and bins), not individual boxes. For stickers on boxes, use{' '}
+            <Link href="/products/qr-sheets" className="text-zinc-700 underline hover:text-zinc-900">box sticker sheets</Link>.
+          </>
+        }
         back={{ href: '/products', label: 'Products' }}
         actions={
           <Button variant="primary" disabled={!labels.length} onClick={() => window.print()}>

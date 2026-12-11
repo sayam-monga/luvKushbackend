@@ -25,5 +25,24 @@ describe('error-code mapping', () => {
     expect(openLinesFromError(e)).toEqual(open);
     expect(errorMessage(e)).toBe('Not finished: 1 line still open.');
   });
+  it('maps the sticker codes', () => {
+    expect(errorMessage(err(404, { code: 'UNKNOWN_QR', message: 'x' }))).toMatch(/not registered/);
+    expect(errorMessage(err(422, { code: 'QR_NOT_BOUND', message: 'x' }))).toMatch(/not linked to a product/);
+    expect(errorMessage(err(422, { code: 'QR_VOID', message: 'x' }))).toMatch(/voided/);
+    expect(errorMessage(err(422, { code: 'QR_EMPTY', message: 'x' }))).toMatch(/empty/);
+    expect(errorMessage(err(422, { code: 'NEEDS_STICKER', message: 'x' }))).toMatch(/Scan the box sticker/);
+    expect(errorMessage(err(422, { code: 'PRODUCT_INACTIVE', message: 'x' }))).toMatch(/switched off/);
+    expect(errorMessage(err(422, { code: 'REPLACEMENT_NOT_BLANK', message: 'x' }))).toMatch(/already in use/);
+  });
+  it('STICKER_SHORT and OVER_PICK use the remaining figure', () => {
+    expect(errorMessage(err(422, { code: 'STICKER_SHORT', message: 'Only 12 left in this box', remaining: '12.0000' }))).toBe('Only 12 left in this box.');
+    expect(errorMessage(err(422, { code: 'OVER_PICK', message: 'Only 3 more needed', remaining: '3.0000' }))).toBe('Only 3 more needed.');
+  });
+  it('QR_ALREADY_USED says which product and how much is left', () => {
+    expect(errorMessage(err(422, { code: 'QR_ALREADY_USED', message: 'm', status: 'ACTIVE', productName: 'Auto Hinge', remainingQty: '35.0000' })))
+      .toBe('This sticker is already on Auto Hinge, 35 left in the box. Take a fresh blank one.');
+    expect(errorMessage(err(422, { code: 'QR_ALREADY_USED', message: 'm', status: 'VOID' }))).toMatch(/voided/);
+    expect(errorMessage(err(422, { code: 'QR_ALREADY_USED', message: 'm' }))).toMatch(/already in use/);
+  });
   it('hides 5xx details', () => { expect(errorMessage(err(500, { message: 'boom' }))).toBe('Something went wrong on the server. Try again.'); });
 });

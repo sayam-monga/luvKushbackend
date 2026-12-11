@@ -1,6 +1,6 @@
 /**
  * Design tokens: the same system as the web app. Neutral zinc greys, white surfaces on
- * #FAFAFA, hairline borders, ONE accent (teal #0F766E), Inter, radius 8.
+ * #FAFAFA, hairline borders, ONE accent (teal #0F766E), Inter, radius 10.
  */
 export const colors = {
   bg: '#FAFAFA',
@@ -29,7 +29,7 @@ export const colors = {
   white: '#FFFFFF',
 } as const;
 
-export const radius = 8; // one radius everywhere; matches the web app
+export const radius = 10; // one radius everywhere; the design spec for the sticker release
 export const hairline = 1;
 /** Minimum touch target on iOS and Android (Apple HIG 44pt). */
 export const TOUCH = 44;

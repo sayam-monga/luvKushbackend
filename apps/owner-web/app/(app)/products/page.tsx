@@ -40,7 +40,7 @@ export default function ProductsPage() {
         title="Products"
         actions={
           <>
-            <LinkButton href="/products/labels">QR labels</LinkButton>
+            <LinkButton href="/products/labels">Product labels</LinkButton>
             {can('product.create') && <LinkButton href="/products/new" variant="primary">New product</LinkButton>}
           </>
         }

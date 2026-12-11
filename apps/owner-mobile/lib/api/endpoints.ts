@@ -12,6 +12,8 @@ import type {
   LoginResponse,
   OrderSummary,
   OrderView,
+  QrView,
+  StickerReconciliationRow,
   OutstandingReportRow,
   Paginated,
   Payment,
@@ -154,6 +156,22 @@ export const usersApi = {
 
 export interface OrderListParams { status?: string; statuses?: string; customerId?: string; mine?: boolean; search?: string; page?: number; pageSize?: number }
 
+/** sticker is null when loose stock was packed by product code. */
+export interface ScanResult {
+  order: OrderView;
+  matched: { itemId: string; sku: string; description: string };
+  sticker: { code: string; taken: string; remainingInBox: string } | null;
+}
+
+export const qrApi = {
+  get: (code: string, orderId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId }),
+  reconciliation: (q: { search?: string; onlyUnstickered?: boolean }) => api.get<StickerReconciliationRow[]>('/qr/reconciliation', q),
+  bind: (code: string, body: { productId: string; quantity: string; mode: 'RECEIVE' | 'TAG_EXISTING' }, idempotencyKey: string) =>
+    api.post<QrView>(`/qr/${encodeURIComponent(code)}/bind`, body, { idempotencyKey }),
+  adjust: (code: string, body: { quantity: string; reason: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/adjust`, body),
+  void: (code: string, body: { reason: string; replaceWithCode?: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/void`, body),
+};
+
 export const ordersApi = {
   list: (q: OrderListParams) => api.get<Paginated<OrderSummary>>('/orders', { ...q }),
   get: (id: string) => api.get<OrderView>(`/orders/${id}`),
@@ -162,7 +180,8 @@ export const ordersApi = {
   cancel: (id: string, reason: string) => api.post<OrderView>(`/orders/${id}/cancel`, { reason }),
   start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
   scan: (id: string, code: string, quantity?: string) =>
-    api.post<{ order: OrderView; matched: { itemId: string; sku: string; description: string } }>(`/orders/${id}/scan`, { code, ...(quantity ? { quantity } : {}) }),
+    api.post<ScanResult>(`/orders/${id}/scan`, { code, ...(quantity ? { quantity } : {}) }),
+  undoPick: (id: string, pickId: string) => api.post<OrderView>(`/orders/${id}/picks/${pickId}/undo`),
   setPicked: (id: string, itemId: string, quantity: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity }),
   short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),
   ready: (id: string) => api.post<OrderView>(`/orders/${id}/ready`),

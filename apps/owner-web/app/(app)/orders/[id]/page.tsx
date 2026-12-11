@@ -2,7 +2,7 @@
 
 import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Minus, Plus } from 'lucide-react';
+import { Check, Minus, Plus, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -11,7 +11,9 @@ import {
   Alert, Badge, Button, Card, CardHeader, cn, Dialog, ErrorAlert, ErrorState, Field, Input, LinkButton, Loading, Money, PageHeader, table, Textarea,
 } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api/client';
-import { ordersApi } from '@/lib/api/endpoints';
+import { ordersApi, qrApi } from '@/lib/api/endpoints';
+import { qrErrorText } from '@/lib/qr-errors';
+import type { QrView } from '@wholesaleos/contracts';
 import { useAuth } from '@/lib/auth';
 import { markSelfAction } from '@/lib/realtime';
 import { dateTime, qty } from '@/lib/format';
@@ -19,7 +21,9 @@ import { dateTime, qty } from '@/lib/format';
 // Quick enough to watch a packer's progress, light enough for a page left open all day
 const PACKING_POLL_MS = 10_000;
 
-const isDone = (i: OrderItemView) => Number(i.pickedQuantity) >= Number(i.quantity) || i.isShort;
+// Packing is judged on exact base-unit figures, so a line sold in cartons is done when every piece is in
+const isFull = (i: OrderItemView) => Number(i.pickedBase) >= Number(i.baseQuantity);
+const isDone = (i: OrderItemView) => isFull(i) || i.isShort;
 
 function eventText(e: OrderView['events'][number]): string {
   const d = (e.data ?? {}) as Record<string, unknown>;
@@ -83,7 +87,37 @@ function ReasonDialog({
   );
 }
 
+// ───────────── picks ─────────────
+
+/** What was taken for a line, box by box. Undo (when given) puts the quantity back on its box. */
+function PicksList({ item, onUndo, busy }: { item: OrderItemView; onUndo?: (pickId: string) => void; busy?: boolean }) {
+  if (!item.picks.length) return null;
+  return (
+    <ul className="mt-1 space-y-0.5" data-testid="picks">
+      {item.picks.map((k) => (
+        <li key={k.id} className="flex items-center gap-2 text-[12px] text-zinc-600" data-testid="pick">
+          <span className={k.code ? 'font-mono' : ''}>{k.code ?? 'Loose, no sticker'}</span>
+          <span className="tabular-nums text-zinc-900">{qty(k.quantity)} {item.baseUnit}</span>
+          {onUndo && (
+            <button type="button" disabled={busy} onClick={() => onUndo(k.id)} className="inline-flex items-center gap-0.5 rounded px-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40" aria-label={`Undo ${k.code ?? 'loose'} ${qty(k.quantity)}`}>
+              <Undo2 className="h-3 w-3" strokeWidth={1.75} aria-hidden />Undo
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // ───────────── packing panel ─────────────
+
+interface Pending { box: QrView; take: string }
+
+function stickerProblem(kind: 'QR_NOT_BOUND' | 'QR_VOID' | 'QR_EMPTY', box: QrView): string {
+  if (kind === 'QR_NOT_BOUND') return `${box.code} is a blank sticker. Receive or label the stock first.`;
+  if (kind === 'QR_VOID') return `${box.code} was voided${box.replacedBy ? `. Use its replacement ${box.replacedBy}` : ''}.`;
+  return `${box.code} is empty.`;
+}
 
 function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: OrderView) => void }) {
   const qc = useQueryClient();
@@ -95,15 +129,51 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
 
   const apply = (o: OrderView) => { onChange(o); qc.invalidateQueries({ queryKey: ['orders'] }); };
 
+  const [pending, setPending] = useState<Pending | null>(null);
+
   const scan = useMutation({
-    mutationFn: (c: string) => ordersApi.scan(order.id, c),
-    onSuccess: ({ order: o, matched }) => {
+    mutationFn: ({ c, quantity }: { c: string; quantity?: string }) => ordersApi.scan(order.id, c, quantity),
+    onSuccess: ({ order: o, matched, sticker }) => {
       apply(o);
       const hit = o.items.find((i) => i.id === matched.itemId);
-      setMsg({ ok: true, text: hit ? `${hit.description}: ${qty(hit.pickedQuantity)} of ${qty(hit.quantity)} ${hit.unitCode}` : `Counted ${matched.description}` });
+      const line = hit ? `${hit.description}: ${qty(hit.pickedBase)} of ${qty(hit.baseQuantity)} ${hit.baseUnit}` : `Counted ${matched.description}`;
+      setMsg({ ok: true, text: sticker ? `${sticker.code}: took ${qty(sticker.taken)}, ${qty(sticker.remainingInBox)} left in the box. ${line}` : line });
       setCode('');
+      setPending(null);
+      scanRef.current?.focus();
     },
-    onError: (e) => { setMsg({ ok: false, text: errorMessage(e) }); scanRef.current?.select(); },
+    // Keep the confirm form open on a rejected quantity so the packer can correct it; a failed loose scan has no form to keep
+    onError: (e) => { setMsg({ ok: false, text: qrErrorText(e) }); if (!pending) scanRef.current?.select(); },
+  });
+
+  // A sticker is looked up first so the packer can confirm how many to take from the box; any other code
+  // (product barcode or SKU) goes straight to the scan call, which packs loose stock by count
+  const lookup = useMutation({
+    mutationFn: (c: string) => qrApi.get(c, order.id).then((box) => ({ box, c })).catch((e) => {
+      if (e instanceof ApiError && e.status === 404 && e.code === 'UNKNOWN_QR') return { box: null, c };
+      throw e;
+    }),
+    onSuccess: ({ box, c }) => {
+      setMsg(null);
+      if (!box) { scan.mutate({ c }); return; }
+      const problem = box.status === 'BLANK' ? 'QR_NOT_BOUND' : box.status === 'VOID' ? 'QR_VOID' : box.status === 'EMPTY' ? 'QR_EMPTY' : null;
+      if (problem) { setMsg({ ok: false, text: stickerProblem(problem, box) }); scanRef.current?.select(); return; }
+      if (!box.forOrder) {
+        const onOrder = order.items.some((i) => i.productId === box.productId);
+        setMsg({ ok: false, text: onOrder ? `${box.productName} is already fully packed.` : `${box.productName} (${box.sku}) is not on this order. Check you have the right box.` });
+        scanRef.current?.select();
+        return;
+      }
+      setPending({ box, take: box.forOrder.suggested.replace(/\.0+$/, '') });
+    },
+    onError: (e) => { setMsg({ ok: false, text: qrErrorText(e) }); scanRef.current?.select(); },
+  });
+  const takeRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (pending) takeRef.current?.select(); }, [pending]);
+  const undo = useMutation({
+    mutationFn: (pickId: string) => ordersApi.undoPick(order.id, pickId),
+    onSuccess: (o) => { apply(o); setMsg({ ok: true, text: 'Put back on the box.' }); },
+    onError: (e) => setMsg({ ok: false, text: qrErrorText(e) }),
   });
   const setPicked = useMutation({
     mutationFn: ({ item, quantity }: { item: OrderItemView; quantity: number }) => ordersApi.setPicked(order.id, item.id, String(quantity)),
@@ -121,7 +191,7 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
 
   const done = order.items.filter(isDone).length;
   const all = done === order.items.length;
-  const busy = setPicked.isPending;
+  const busy = setPicked.isPending || undo.isPending || scan.isPending;
 
   return (
     <Card>
@@ -132,28 +202,59 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
       <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200 p-3">
         <form
           className="flex items-center gap-2"
-          onSubmit={(e) => { e.preventDefault(); if (code.trim()) scan.mutate(code.trim()); }}
+          onSubmit={(e) => { e.preventDefault(); if (code.trim() && !pending && !lookup.isPending) lookup.mutate(code.trim().toUpperCase()); }}
         >
-          <Input
-            ref={scanRef}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="Scan or type a package code"
-            aria-label="Package code"
-            className="w-72 font-mono"
-            autoComplete="off"
-          />
-          <Button type="submit" loading={scan.isPending}>Add</Button>
+          <div className="w-72">
+            <Input
+              ref={scanRef}
+              value={code}
+              onChange={(e) => { setCode(e.target.value); if (pending) setPending(null); }}
+              placeholder="Scan or type a sticker code"
+              aria-label="Sticker code"
+              className="font-mono"
+              autoComplete="off"
+            />
+          </div>
+          <Button type="submit" loading={lookup.isPending} disabled={!!pending}>Find box</Button>
         </form>
-        {msg && <span role="status" className={cn('text-[13px]', msg.ok ? 'text-emerald-700' : 'text-red-700')}>{msg.text}</span>}
+        {msg && !pending && <span role="status" className={cn('text-[13px]', msg.ok ? 'text-emerald-700' : 'text-red-700')} data-testid="pack-msg">{msg.text}</span>}
       </div>
+      {pending && (
+        <form
+          data-testid="take-confirm"
+          className="flex flex-wrap items-center gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2.5 text-[13px]"
+          onSubmit={(e) => { e.preventDefault(); if (Number(pending.take) > 0) scan.mutate({ c: pending.box.code, quantity: pending.take }); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') { setPending(null); scanRef.current?.focus(); } }}
+        >
+          <span className="text-zinc-700">
+            <span className="font-medium text-zinc-900">{pending.box.productName}</span>
+            <span className="font-mono text-zinc-500"> {pending.box.code}</span>: take
+          </span>
+          <div className="w-24">
+            <Input
+              ref={takeRef}
+              inputMode="decimal"
+              aria-label="Quantity to take"
+              className="h-8 tabular-nums"
+              value={pending.take}
+              onChange={(e) => setPending({ ...pending, take: e.target.value.replace(/[^\d.]/g, '') })}
+            />
+          </div>
+          <span className="text-zinc-700">of <span className="tabular-nums font-medium text-zinc-900">{qty(pending.box.remainingQty)}</span> {pending.box.baseUnit} in this box</span>
+          <span className="flex items-center gap-2">
+            <Button type="submit" variant="primary" size="sm" loading={scan.isPending} disabled={!(Number(pending.take) > 0)}>Take</Button>
+            <Button size="sm" onClick={() => { setPending(null); scanRef.current?.focus(); }}>Cancel</Button>
+          </span>
+          {msg && !msg.ok && <span role="status" className="w-full text-[13px] text-red-700">{msg.text}</span>}
+        </form>
+      )}
       <div className={table.wrap}>
         <table className={table.table}>
           <thead className={table.thead}>
             <tr>
               <th className={table.th}>Product</th>
-              <th className={table.thNum}>Ordered</th>
-              <th className={`${table.th} text-center`}>Packed</th>
+              <th className={table.thNum}>Packed / needed</th>
+              <th className={`${table.th} text-center`}>Pack loose (no sticker)</th>
               <th className={table.th}>State</th>
               <th className={table.th}><span className="sr-only">Actions</span></th>
             </tr>
@@ -161,29 +262,34 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
           <tbody>
             {order.items.map((i) => {
               const picked = Number(i.pickedQuantity), need = Number(i.quantity);
-              const full = picked >= need;
+              const full = isFull(i);
+              const left = Number(i.baseQuantity) - Number(i.pickedBase);
               return (
-                <tr key={i.id} className={table.tr}>
+                <tr key={i.id} className={`${table.tr} align-top`} data-testid="pack-line">
                   <td className={table.td}>
                     <div className="font-medium text-zinc-900">{i.description}</div>
                     <div className="font-mono text-[12px] text-zinc-500">{i.sku}</div>
+                    <PicksList item={i} busy={busy} onUndo={(id) => undo.mutate(id)} />
                   </td>
-                  <td className={table.tdNum}>{qty(i.quantity)} {i.unitCode}</td>
+                  <td className={table.tdNum}>
+                    <div><span className="font-medium text-zinc-900">{qty(i.pickedBase)}</span> / {qty(i.baseQuantity)} {i.baseUnit}</div>
+                    {i.unitCode !== i.baseUnit && <div className="text-[12px] text-zinc-500">ordered {qty(i.quantity)} {i.unitCode}</div>}
+                  </td>
                   <td className={table.td}>
                     <div className="flex items-center justify-center gap-1">
                       <button
                         type="button"
-                        aria-label={`One less ${i.description}`}
+                        aria-label={`One less ${i.description}, loose`}
                         disabled={busy || picked <= 0}
                         onClick={() => setPicked.mutate({ item: i, quantity: Math.max(0, Math.ceil(picked) - 1) })}
                         className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-300 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40"
                       >
                         <Minus className="h-3.5 w-3.5" strokeWidth={2} />
                       </button>
-                      <span className="w-12 text-center tabular-nums text-zinc-900">{qty(i.pickedQuantity)}</span>
+                      <span className="w-14 text-center tabular-nums text-zinc-900" title={`In ${i.unitCode}`}>{qty(i.pickedQuantity)} {i.unitCode}</span>
                       <button
                         type="button"
-                        aria-label={`One more ${i.description}`}
+                        aria-label={`One more ${i.description}, loose`}
                         disabled={busy || full}
                         onClick={() => setPicked.mutate({ item: i, quantity: Math.min(need, Math.floor(picked) + 1) })}
                         className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-300 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40"
@@ -198,12 +304,12 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
                     ) : i.isShort ? (
                       <span className="text-[13px] text-amber-800" title={i.shortReason ?? undefined}>Short{i.shortReason ? `: ${i.shortReason}` : ''}</span>
                     ) : (
-                      <span className="text-[13px] tabular-nums text-zinc-500">{qty(String(need - picked))} to go</span>
+                      <span className="text-[13px] tabular-nums text-zinc-500">{qty(String(left))} {i.baseUnit} to go</span>
                     )}
                   </td>
                   <td className={`${table.td} text-right`}>
                     {!full && !i.isShort && <Button size="sm" variant="ghost" onClick={() => setShortItem(i)}>Can&apos;t find all</Button>}
-                    {!full && picked < need && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicked.mutate({ item: i, quantity: need })}>All packed</Button>}
+                    {!full && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicked.mutate({ item: i, quantity: need })}>Rest loose</Button>}
                   </td>
                 </tr>
               );
@@ -228,7 +334,7 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
         error={short.error}
         intro={shortItem && (
           <p className="text-[13px] text-zinc-600">
-            {shortItem.description}: {qty(shortItem.pickedQuantity)} of {qty(shortItem.quantity)} {shortItem.unitCode} packed.
+            {shortItem.description}: {qty(shortItem.pickedBase)} of {qty(shortItem.baseQuantity)} {shortItem.baseUnit} packed.
             The bill will only include what was packed.
           </p>
         )}
@@ -245,7 +351,7 @@ function ItemsTable({ order, prices }: { order: OrderView; prices: boolean }) {
   const showDisc = order.items.some((i) => Number(i.discountPercent ?? 0) > 0);
   // What goes on the bill: packed quantity at the agreed price (server recomputes; this is a preview)
   const packedValue = order.items.reduce((s, i) => s + Number(i.pickedQuantity) * Number(i.unitPrice ?? 0) * (1 - Number(i.discountPercent ?? 0) / 100), 0);
-  const anyShort = order.items.some((i) => Number(i.pickedQuantity) < Number(i.quantity));
+  const anyShort = order.items.some((i) => !isFull(i));
   const showPackedValue = prices && (order.status === 'READY' || order.status === 'INVOICED') && anyShort;
   return (
     <Card>
@@ -265,7 +371,7 @@ function ItemsTable({ order, prices }: { order: OrderView; prices: boolean }) {
           </thead>
           <tbody>
             {order.items.map((i) => {
-              const shortNow = i.isShort && Number(i.pickedQuantity) < Number(i.quantity);
+              const shortNow = i.isShort && !isFull(i);
               return (
                 <tr key={i.id} className={table.tr}>
                   <td className={`${table.td} tabular-nums text-zinc-400`}>{i.lineNo}</td>
@@ -278,9 +384,10 @@ function ItemsTable({ order, prices }: { order: OrderView; prices: boolean }) {
                       <span className="font-mono">{i.sku}</span>
                       {shortNow && i.shortReason && <span> · {i.shortReason}</span>}
                     </div>
+                    {showPacked && <PicksList item={i} />}
                   </td>
                   <td className={table.tdNum}>{qty(i.quantity)} {i.unitCode}</td>
-                  {showPacked && <td className={cn(table.tdNum, shortNow ? 'text-amber-800' : 'text-zinc-700')}>{qty(i.pickedQuantity)}</td>}
+                  {showPacked && <td className={cn(table.tdNum, shortNow ? 'text-amber-800' : 'text-zinc-700')}>{qty(i.pickedBase)} / {qty(i.baseQuantity)} {i.baseUnit}</td>}
                   {prices && <td className={table.tdNum}><Money value={i.unitPrice} /></td>}
                   {prices && showDisc && <td className={`${table.tdNum} text-zinc-600`}>{Number(i.discountPercent ?? 0) ? `${Number(i.discountPercent)}%` : ''}</td>}
                   {prices && <td className={table.tdNum}><Money value={i.lineTotal} /></td>}

@@ -14,7 +14,7 @@ export default function TabsLayout() {
       sceneStyle: { backgroundColor: colors.bg },
     }}>
       <Tabs.Screen name="index" options={{ title: 'Orders', tabBarIcon: ({ color }) => <ClipboardList size={26} color={color} /> }} />
-      <Tabs.Screen name="stock" options={{ title: 'Add stock', tabBarIcon: ({ color }) => <PackagePlus size={26} color={color} /> }} />
+      <Tabs.Screen name="stock" options={{ title: 'Receive', tabBarIcon: ({ color }) => <PackagePlus size={26} color={color} /> }} />
       <Tabs.Screen name="history" options={{ title: 'History', tabBarIcon: ({ color }) => <History size={26} color={color} /> }} />
       <Tabs.Screen name="account" options={{ title: 'Account', tabBarIcon: ({ color }) => <UserRound size={26} color={color} /> }} />
     </Tabs>

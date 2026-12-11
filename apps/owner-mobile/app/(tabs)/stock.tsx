@@ -11,6 +11,7 @@ import { useAuth } from '../../lib/auth';
 import { qty } from '../../lib/format';
 import { useDebounce } from '../../lib/hooks/use-debounce';
 import { usePaged } from '../../lib/hooks/use-paged';
+import { looksLikeSticker, parseStickerCode } from '../../lib/stickers';
 import { colors } from '../../lib/theme';
 
 export default function StockScreen() {
@@ -30,7 +31,12 @@ export default function StockScreen() {
     <Screen
       title="Stock"
       scroll={false}
-      right={can('product.create') ? <Button label="New product" variant="primary" small onPress={() => router.push('/products/new')} /> : undefined}
+      right={(
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {canRead && <Button label="Stickers" small onPress={() => router.push('/stickers')} />}
+          {can('product.create') && <Button label="New product" variant="primary" small onPress={() => router.push('/products/new')} />}
+        </View>
+      )}
     >
       {!canRead ? (
         <View style={{ padding: 16 }}><T color={colors.text2}>Stock levels need the inventory permission.</T></View>
@@ -64,6 +70,7 @@ export default function StockScreen() {
         open={scanning}
         onClose={() => setScanning(false)}
         onCode={async (code) => {
+          if (looksLikeSticker(code)) { router.push(`/stickers/${encodeURIComponent(parseStickerCode(code))}`); return { ok: true, message: 'Opening sticker' }; }
           try {
             const p = await productsApi.byCode(code);
             router.push(`/products/${p.id}`);

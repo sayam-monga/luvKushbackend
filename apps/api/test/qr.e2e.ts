@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { addUser, createApp, createHandle, registerTenant, Session } from './helpers';
+import { PrismaService } from '../src/prisma/prisma.service';
 
 let app: INestApplication;
 beforeAll(async () => { app = await createApp(); });
@@ -26,12 +27,12 @@ async function setup() {
     return o;
   };
   const scan = (orderId: string, code: string, quantity?: string) => worker.api.post(`/orders/${orderId}/scan`, { code, quantity });
-  return { owner, worker, h, other, cust, codes, bind, order, pack, scan };
+  return { owner, worker, h, other, cust, batch: batch.batch, codes, bind, order, pack, scan };
 }
 
 describe('Blank sticker batches', () => {
   it('registers sequential codes that never repeat, owner only', async () => {
-    const { owner, worker, codes } = await setup();
+    const { owner, worker, batch, codes } = await setup();
     expect(codes).toHaveLength(12);
     expect(codes[0]).toMatch(/^WQ-\d{6}$/);
     const n = Number(codes[0].slice(3));
@@ -39,6 +40,8 @@ describe('Blank sticker batches', () => {
     const second = (await owner.api.post('/qr/batches', { count: 3 }).expect(201)).body;
     expect(Number(second.codes[0].slice(3))).toBe(n + 12);
     expect((await owner.api.get('/qr/batches').expect(200)).body.map((b: { number: number }) => b.number)).toEqual([2, 1]);
+    const sheet = (await owner.api.get(`/qr/batches/${batch.id}/codes`).expect(200)).body;
+    expect(sheet.codes.map((c: { code: string }) => c.code)).toEqual(codes);
     await worker.api.post('/qr/batches', { count: 5 }).expect(403);
     await owner.api.post('/qr/batches', { count: 0 }).expect(400);
     await owner.api.post('/qr/batches', { count: 5000 }).expect(400);
@@ -259,5 +262,31 @@ describe('Lost or damaged stickers', () => {
     expect((await stock(owner, h)).physicalQty).toBe('45.0000');
     expect((await owner.api.post(`/qr/${codes[0]}/adjust`, { quantity: '0', reason: 'empty' }).expect(200)).body.status).toBe('EMPTY');
     expect((await stock(owner, h)).physicalQty).toBe('0.0000');
+  });
+});
+
+describe('Strict mode (every item needs a box sticker)', () => {
+  it('refuses loose scans and typed counts, but sticker scans work', async () => {
+    const { owner, worker, h, codes, bind, pack, scan } = await setup();
+    await owner.api.post('/inventory/adjustments', { productId: h.product.id, unitId: h.pcs, operation: 'OPENING', quantity: '100' }).expect(201);
+    await bind(owner, codes[0], h, '50', 'TAG_EXISTING').expect(200);
+    const prev = process.env.ALLOW_LOOSE_PICKS;
+    process.env.ALLOW_LOOSE_PICKS = 'false';
+    try {
+      const o = await pack([{ productId: h.product.id, unitId: h.pcs, quantity: '10' }]);
+      expect((await scan(o.id, h.product.barcodes[0]).expect(422)).body.code).toBe('NEEDS_STICKER');
+      const itemId = (await worker.api.get(`/orders/${o.id}`)).body.items[0].id;
+      expect((await worker.api.post(`/orders/${o.id}/items/${itemId}/picked`, { quantity: '5' }).expect(422)).body.code).toBe('NEEDS_STICKER');
+      await scan(o.id, codes[0]).expect(200);
+      await worker.api.post(`/orders/${o.id}/ready`).expect(200);
+
+      // Simulate a loose pick left by a pre-sticker client; the server must not mark it ready.
+      const legacy = await pack([{ productId: h.product.id, unitId: h.pcs, quantity: '5' }]);
+      const legacyItem = (await worker.api.get(`/orders/${legacy.id}`)).body.items[0];
+      const db = app.get(PrismaService);
+      await db.orderItemPick.create({ data: { tenantId: owner.tenantId, orderItemId: legacyItem.id, quantity: '5', createdBy: worker.userId } });
+      await db.orderItem.update({ where: { id: legacyItem.id }, data: { pickedBase: '5', pickedQuantity: '5' } });
+      expect((await worker.api.post(`/orders/${legacy.id}/ready`).expect(422)).body.code).toBe('NEEDS_STICKER');
+    } finally { process.env.ALLOW_LOOSE_PICKS = prev; }
   });
 });

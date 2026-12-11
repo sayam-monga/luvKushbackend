@@ -8,7 +8,7 @@ import { ApiError, errorMessage } from '../../lib/api/client';
 import { ordersApi } from '../../lib/api/endpoints';
 import { useAuth } from '../../lib/auth';
 import { ago } from '../../lib/format';
-import { lineState, qty } from '../../lib/packing';
+import { lineState, packedText, qty } from '../../lib/packing';
 import { colors } from '../../lib/theme';
 
 export default function OrderDetail() {
@@ -57,7 +57,7 @@ export default function OrderDetail() {
               <T weight="semibold">{i.description}</T>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <T v="small" color={colors.muted}>{i.sku}</T>
-                <T weight="semibold">{o.status === 'PENDING' ? `${qty(i.quantity)} ${i.unitCode}` : `${qty(i.pickedQuantity)} / ${qty(i.quantity)} ${i.unitCode}`}</T>
+                <T weight="semibold">{o.status === 'PENDING' ? `${qty(i.baseQuantity)} ${i.baseUnit}` : packedText(i)}</T>
               </View>
               {lineState(i) === 'short' ? <T v="small" color={colors.urgent} weight="semibold">Short: {i.shortReason}</T> : null}
             </View>
