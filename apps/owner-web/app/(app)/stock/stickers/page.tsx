@@ -200,7 +200,7 @@ function Detail({ code, onClose }: { code: string; onClose: () => void }) {
                   </Field>
                   {bound && (
                     <Field label="Replacement sticker (optional)" htmlFor="void-replace" hint={`Scan or type a blank sticker. The ${qty(v.remainingQty)} ${unit} in this box move to it.`}>
-                      <Input id="void-replace" className="font-mono" value={replace} onChange={(e) => setReplace(e.target.value)} placeholder="WQ-000000" autoComplete="off" />
+                      <Input id="void-replace" className="font-mono" value={replace} onChange={(e) => setReplace(e.target.value)} placeholder="WQ-000000-XXXXXX" autoComplete="off" />
                     </Field>
                   )}
                   {bound && !replace.trim() && <Alert tone="warning">Without a replacement the {qty(v.remainingQty)} {unit} in this box have no sticker.</Alert>}

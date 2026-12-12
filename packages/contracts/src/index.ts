@@ -9,3 +9,4 @@ export * from './inventory';
 export * from './billing';
 export * from './orders';
 export * from './qr';
+export * from './sticker-code';

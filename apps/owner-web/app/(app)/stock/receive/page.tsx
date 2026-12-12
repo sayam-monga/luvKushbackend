@@ -188,7 +188,7 @@ function Receive() {
                           ref={scanRef}
                           value={code}
                           onChange={(e) => setCode(e.target.value)}
-                          placeholder="WQ-000123"
+                          placeholder="WQ-000123-K7M3QX"
                           className="font-mono"
                           autoComplete="off"
                           autoFocus

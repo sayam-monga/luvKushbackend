@@ -20,8 +20,10 @@ const MARGIN = 8;
 // Quiet zone around each QR inside its cell. The QR standard asks for 4 modules; at 15 mm a module is about
 // 0.6 mm, so 2 mm is about 3 to 4 modules and scanners still lock on reliably
 const CELL_PAD = 2;
-// Height reserved under the QR when the code is printed beneath it
+// Height reserved under the QR when the code is printed beneath it: one line, or two for box sticker
+// codes (WQ-000124 on top, the random part K7M3QX below), which are too wide for one line at 15 mm
 const CAPTION_H = 3.2;
+const CAPTION_H_TWO_LINES = 5.6;
 // Size limits in mm: below 10 mm phone and handheld scanners struggle; above 40 mm the grid is no longer "small QRs"
 const MIN_SIZE = 10;
 const MAX_SIZE = 40;
@@ -38,7 +40,10 @@ const PX_PER_MM = 96 / 25.4;
 // Shown instead of real codes in the preview. The QR encodes a word that is not a valid sticker code, so a
 // preview that is printed by mistake can never be bound to a product
 const PREVIEW_TEXT = 'PREVIEW';
-const PREVIEW_CAPTION = 'WQ-XXXXXX';
+const PREVIEW_CAPTION = 'WQ-000000-XXXXXX';
+
+/** Box sticker codes print on two lines: the serial people read out, then the random part. */
+const captionLines = (caption: string) => (/^WQ-\d{6,}-[0-9A-Z]{6}$/.test(caption) ? [caption.slice(0, -7), caption.slice(-6)] : [caption]);
 
 interface Item { text: string; caption: string }
 
@@ -57,11 +62,11 @@ const QrCell = memo(function QrCell({ text, caption, mm, w, h, guides }: { text:
         <rect width={size} height={size} fill="#fff" />
         <path d={d} fill="#000" shapeRendering="crispEdges" />
       </svg>
-      {caption && (
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '2.2mm', fontWeight: 600, lineHeight: 1, marginTop: '0.6mm', whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {caption}
+      {caption && captionLines(caption).map((line, i) => (
+        <div key={i} style={{ fontFamily: 'var(--font-mono)', fontSize: '2.2mm', fontWeight: 600, lineHeight: 1, marginTop: i ? '0.2mm' : '0.6mm', whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {line}
         </div>
-      )}
+      ))}
     </div>
   );
 });
@@ -112,7 +117,7 @@ export default function QrSheetsPage() {
   const captioned = mode === 'blank' ? showCode : showCode && text.trim().length > 0;
 
   const cellW = mm + CELL_PAD * 2;
-  const cellH = mm + CELL_PAD * 2 + (captioned ? CAPTION_H : 0);
+  const cellH = mm + CELL_PAD * 2 + (captioned ? (mode === 'blank' ? CAPTION_H_TWO_LINES : CAPTION_H) : 0);
   const cols = Math.max(1, Math.floor((PAGE_W - MARGIN * 2) / cellW));
   const rows = Math.max(1, Math.floor((PAGE_H - MARGIN * 2) / cellH));
   const perPage = cols * rows;

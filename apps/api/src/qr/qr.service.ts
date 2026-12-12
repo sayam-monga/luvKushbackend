@@ -2,7 +2,8 @@ import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/commo
 import { Prisma, QrStatus } from '@prisma/client';
 import type { BindQrRequest, QrBatchView, QrView, StickerReconciliationRow } from '@wholesaleos/contracts';
 import { z } from 'zod';
-import { qrListQuery } from '@wholesaleos/contracts';
+import { formatStickerCode, parseStickerCode, qrListQuery, stickerSerial, stickerToken } from '@wholesaleos/contracts';
+import { randomBytes } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { RequestContext } from '../common/context';
 import { dec } from '../common/decimal';
@@ -13,9 +14,6 @@ import { PrismaService, Tx } from '../prisma/prisma.service';
 
 type Dec = Prisma.Decimal;
 const f = (v: Dec) => v.toFixed(4);
-const CODE_PREFIX = 'WQ-';
-// Six digits covers a million stickers; the code simply grows a digit beyond that
-const CODE_DIGITS = 6;
 
 type QrRow = Prisma.QrCodeGetPayload<object>;
 
@@ -30,7 +28,10 @@ export class QrService {
 
   // ───────────── batches ─────────────
 
-  /** Registers N consecutive blank codes. Numbers never repeat, even across failed or reprinted runs. */
+  /**
+   * Registers N blank codes with consecutive serials and a random token each (WQ-000124-K7M3QX).
+   * Serials never repeat, even across failed or reprinted runs; the token stops guessed codes from scanning.
+   */
   async createBatch(ctx: RequestContext, count: number): Promise<{ batch: QrBatchView; codes: string[] }> {
     return this.prisma.$transaction(async (tx) => {
       // Same gap-free counter trick as document numbers: the upsert locks the row until commit
@@ -43,7 +44,7 @@ export class QrService {
         ON CONFLICT (tenant_id, key) DO UPDATE SET next = document_sequences.next + 1
         RETURNING next - 1 AS n`;
       const first = Number(start);
-      const codes = Array.from({ length: count }, (_, i) => `${CODE_PREFIX}${String(first + i).padStart(CODE_DIGITS, '0')}`);
+      const codes = Array.from({ length: count }, (_, i) => formatStickerCode(first + i, stickerToken((n) => randomBytes(n))));
       const batch = await tx.qrBatch.create({
         data: { tenantId: ctx.tenantId, number: Number(n), count, firstCode: codes[0], lastCode: codes[count - 1], createdBy: ctx.userId },
       });
@@ -68,7 +69,7 @@ export class QrService {
     if (!b) throw new NotFoundException('Batch not found');
     const codes = await this.prisma.qrCode.findMany({ where: { tenantId: ctx.tenantId, batchId }, select: { code: true, status: true } });
     // Codes grow past six digits; numeric order keeps a reprinted sheet in the original sequence.
-    codes.sort((a, b) => Number(a.code.slice(CODE_PREFIX.length)) - Number(b.code.slice(CODE_PREFIX.length)));
+    codes.sort((a, b) => stickerSerial(a.code) - stickerSerial(b.code));
     return { batch: await this.batchView(this.prisma, b), codes };
   }
 
@@ -93,14 +94,16 @@ export class QrService {
     };
   }
 
-  private async findOrThrow(db: Tx | PrismaService, tenantId: string, code: string) {
+  private async findOrThrow(db: Tx | PrismaService, tenantId: string, rawCode: string) {
+    const code = parseStickerCode(rawCode);
     const q = await db.qrCode.findUnique({ where: { tenantId_code: { tenantId, code } } });
     if (!q) throw new NotFoundException({ code: 'UNKNOWN_QR', message: 'This sticker is not registered. Use stickers printed from the QR sheets page.' });
     return q;
   }
 
   /** Row lock so two phones scanning the same box cannot both take from it. */
-  async lockCode(tx: Tx, tenantId: string, code: string): Promise<QrRow | null> {
+  async lockCode(tx: Tx, tenantId: string, rawCode: string): Promise<QrRow | null> {
+    const code = parseStickerCode(rawCode);
     await tx.$queryRaw`SELECT id FROM qr_codes WHERE tenant_id = ${tenantId}::uuid AND code = ${code} FOR UPDATE`;
     return tx.qrCode.findUnique({ where: { tenantId_code: { tenantId, code } } });
   }
