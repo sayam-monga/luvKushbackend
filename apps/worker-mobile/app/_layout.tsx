@@ -13,20 +13,24 @@ import { AlertsProvider } from '../lib/alerts';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { PushProvider } from '../lib/push-context';
 import { RealtimeProvider } from '../lib/realtime';
+import { useT } from '../lib/settings';
 import { colors, fonts } from '../lib/theme';
+import { WifiOff } from 'lucide-react-native';
 
 void SplashScreen.preventAutoHideAsync();
 
 function Gate() {
   const { ready, isAuthenticated, offline, retryBoot } = useAuth();
+  const t = useT();
   useEffect(() => { if (ready) void SplashScreen.hideAsync(); }, [ready]);
   if (!ready) return null;
   if (offline) {
     return (
       <Centered>
-        <T v="title" align="center">Cannot reach the server</T>
-        <T color={colors.muted} align="center">Check the Wi-Fi. You are still signed in.</T>
-        <Button label="Try again" variant="primary" onPress={() => { void retryBoot(); }} style={{ alignSelf: 'stretch' }} />
+        <WifiOff size={96} color={colors.danger} />
+        <T v="title" align="center">{t('misc.noServer')}</T>
+        <T v="h2" weight="regular" color={colors.muted} align="center">{t('misc.noServerBody')}</T>
+        <Button label={t('misc.retry')} variant="primary" size="xl" onPress={() => { void retryBoot(); }} style={{ alignSelf: 'stretch' }} />
       </Centered>
     );
   }
@@ -40,8 +44,12 @@ function Gate() {
         <Stack.Screen name="login" options={{ headerShown: false }} />
       </Stack.Protected>
       <Stack.Protected guard={isAuthenticated}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="order/[id]" options={{ title: 'Order' }} />
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="orders" options={{ headerShown: false }} />
+        <Stack.Screen name="receive" options={{ headerShown: false }} />
+        <Stack.Screen name="history" options={{ headerShown: false }} />
+        <Stack.Screen name="settings" options={{ headerShown: false }} />
+        <Stack.Screen name="order/[id]" options={{ title: '' }} />
         <Stack.Screen name="pack/[id]" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="pack/done" options={{ headerShown: false, gestureEnabled: false }} />
       </Stack.Protected>

@@ -1,3 +1,4 @@
+import { stickerSerial } from '@wholesaleos/contracts';
 import { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { addUser, createApp, createHandle, registerTenant, Session } from './helpers';
@@ -31,14 +32,15 @@ async function setup() {
 }
 
 describe('Blank sticker batches', () => {
-  it('registers sequential codes that never repeat, owner only', async () => {
+  it('registers codes with sequential serials and random tokens that never repeat, owner only', async () => {
     const { owner, worker, batch, codes } = await setup();
     expect(codes).toHaveLength(12);
-    expect(codes[0]).toMatch(/^WQ-\d{6}$/);
-    const n = Number(codes[0].slice(3));
-    expect(codes.map((c) => Number(c.slice(3)))).toEqual(Array.from({ length: 12 }, (_, i) => n + i));
+    for (const c of codes) expect(c).toMatch(/^WQ-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/);
+    expect(new Set(codes.map((c) => c.slice(-6))).size).toBe(12);
+    const n = stickerSerial(codes[0]);
+    expect(codes.map(stickerSerial)).toEqual(Array.from({ length: 12 }, (_, i) => n + i));
     const second = (await owner.api.post('/qr/batches', { count: 3 }).expect(201)).body;
-    expect(Number(second.codes[0].slice(3))).toBe(n + 12);
+    expect(stickerSerial(second.codes[0])).toBe(n + 12);
     expect((await owner.api.get('/qr/batches').expect(200)).body.map((b: { number: number }) => b.number)).toEqual([2, 1]);
     const sheet = (await owner.api.get(`/qr/batches/${batch.id}/codes`).expect(200)).body;
     expect(sheet.codes.map((c: { code: string }) => c.code)).toEqual(codes);
@@ -46,6 +48,19 @@ describe('Blank sticker batches', () => {
     await owner.api.post('/qr/batches', { count: 0 }).expect(400);
     await owner.api.post('/qr/batches', { count: 5000 }).expect(400);
     expect((await owner.api.get(`/qr/${codes[0]}`).expect(200)).body).toMatchObject({ status: 'BLANK', remainingQty: '0.0000' });
+  });
+
+  it('refuses a guessed code: right serial, wrong token', async () => {
+    const { owner, codes } = await setup();
+    const guessed = codes[0].slice(0, -6) + (codes[0].endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA');
+    expect((await owner.api.get(`/qr/${guessed}`).expect(404)).body.code).toBe('UNKNOWN_QR');
+    expect((await owner.api.get(`/qr/${codes[0].slice(0, 9)}`).expect(404)).body.code).toBe('UNKNOWN_QR');
+  });
+
+  it('accepts a scanned code wrapped in a URL or in lower case', async () => {
+    const { owner, codes } = await setup();
+    const wrapped = encodeURIComponent(`https://example.test/s/${codes[1].toLowerCase()}`);
+    expect((await owner.api.get(`/qr/${wrapped}`).expect(200)).body.code).toBe(codes[1]);
   });
 });
 

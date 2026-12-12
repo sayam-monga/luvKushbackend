@@ -11,8 +11,16 @@ describe('parseStickerCode', () => {
     expect(parseStickerCode('wq-000009')).toBe('WQ-000009');
     expect(parseStickerCode('https://app.example.com/s/WQ-000123?x=1')).toBe('WQ-000123');
     expect(parseStickerCode('8901234567890')).toBe('8901234567890');
-    expect(looksLikeSticker('WQ-1')).toBe(true);
+    expect(looksLikeSticker('WQ-000001')).toBe(true);
     expect(looksLikeSticker('8901234567890')).toBe(false);
+  });
+
+  it('keeps the random part of new codes and fixes typed look-alikes', () => {
+    expect(parseStickerCode('WQ-000124-K7M3QX')).toBe('WQ-000124-K7M3QX');
+    expect(parseStickerCode('https://x.test/s/wq-000124-k7m3qx')).toBe('WQ-000124-K7M3QX');
+    expect(parseStickerCode('WQ-000124-K7M3QO')).toBe('WQ-000124-K7M3Q0');
+    expect(parseStickerCode('WQ-000124-K7M3QI')).toBe('WQ-000124-K7M3Q1');
+    expect(looksLikeSticker('WQ-000124-K7M3QX')).toBe(true);
   });
 });
 

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wholesaleos
+          POSTGRES_PASSWORD: wholesaleos
+          POSTGRES_DB: wholesaleos
+        # Same port as infrastructure/docker, so the test defaults work unchanged
+        ports: ['5544:5432']
+        options: >-
+          --health-cmd "pg_isready -U wholesaleos"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @wholesaleos/contracts build
+      - run: pnpm --filter @wholesaleos/api exec prisma generate
+      - run: pnpm --filter @wholesaleos/api exec tsc --noEmit -p tsconfig.json
+      - run: pnpm --filter @wholesaleos/api test
+
+  apps:
+    name: Apps typecheck, tests and web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @wholesaleos/contracts build
+      - run: pnpm --filter @wholesaleos/worker-mobile typecheck
+      - run: pnpm --filter @wholesaleos/worker-mobile test
+      - run: pnpm --filter @wholesaleos/owner-mobile typecheck
+      - run: pnpm --filter @wholesaleos/owner-mobile test
+      - run: pnpm --filter @wholesaleos/owner-web typecheck
+      - run: pnpm --filter @wholesaleos/owner-web build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1

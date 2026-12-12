@@ -27,7 +27,7 @@ import type {
   QrView,
   StickerReconciliationRow,
 } from '@wholesaleos/contracts';
-import { api, request } from './client';
+import { api, ApiError, request } from './client';
 import type {
   Brand, Category, ChequeStatus, Customer, CustomerCategory, DashboardData, MeResponse, PaymentRecord, Product, StockMovement, Unit, Warehouse,
 } from './types';
@@ -72,7 +72,22 @@ export interface PaymentListParams {
 }
 
 export const authApi = {
-  login: (body: LoginRequest) => request<LoginResponse>('POST', '/auth/login', { body, auth: false }),
+  /** Goes through the web app's own route so the refresh token lands in an httpOnly cookie. */
+  login: async (body: LoginRequest): Promise<LoginResponse> => {
+    let res: Response;
+    try {
+      res = await fetch('/api/session/login', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError(0, { code: 'NETWORK_ERROR', message: 'Cannot reach the server' });
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new ApiError(res.status, data);
+    return data as LoginResponse;
+  },
+  /** Drops the cookie on this browser; the API session is revoked by `logout` first. */
+  endSession: () => fetch('/api/session/logout', { method: 'POST', credentials: 'same-origin' }).then(() => undefined, () => undefined),
   me: () => api.get<MeResponse>('/auth/me'),
   logout: () => api.post<void>('/auth/logout'),
 };

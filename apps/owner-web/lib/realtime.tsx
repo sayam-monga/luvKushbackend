@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 import Link from 'next/link';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { API_URL } from './api/client';
+import { API_URL, ensureAccessToken } from './api/client';
 import { authApi } from './api/endpoints';
 import { sessionStore } from './api/session';
 import { useAuth } from './auth';
@@ -105,8 +105,8 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     let token = sessionStore.getAccessToken();
     let authFailures = 0;
     const socket: Socket = io(SOCKET_ORIGIN, {
-      // A function, so every reconnect sends the newest access token
-      auth: (cb) => cb({ token: sessionStore.getAccessToken() }),
+      // A function, so every reconnect sends the newest access token (fetched via the cookie after a reload)
+      auth: (cb) => { void ensureAccessToken().finally(() => cb({ token: sessionStore.getAccessToken() })); },
       transports: ['websocket'],
     });
 

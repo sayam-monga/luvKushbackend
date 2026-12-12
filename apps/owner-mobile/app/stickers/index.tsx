@@ -29,7 +29,7 @@ export default function StickersScreen() {
         <Field label="Or type a sticker code">
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Input value={typed} onChangeText={setTyped} placeholder="WQ-000123" autoCapitalize="characters" autoCorrect={false} returnKeyType="go"
+              <Input value={typed} onChangeText={setTyped} placeholder="WQ-000123-K7M3QX" autoCapitalize="characters" autoCorrect={false} returnKeyType="go"
                 onSubmitEditing={() => open(typed)} accessibilityLabel="Sticker code" />
             </View>
             <Button label="Open" disabled={!typed.trim()} onPress={() => open(typed)} style={{ minWidth: 72 }} />

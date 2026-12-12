@@ -7,3 +7,8 @@ onlyBuiltDependencies:
   - prisma
   - argon2
   - "@nestjs/core"
+
+# One copy of the React types across the monorepo. Two copies (19.2 for web, 19.3 for the
+# mobile apps) made `next build` fail its type check with "two different types with this name".
+overrides:
+  "@types/react": 19.3.3

@@ -263,7 +263,7 @@ export default function LabelStockScreen() {
           <Field label="Blank sticker">
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
-                <Input value={code} onChangeText={(t) => { setCode(t); key.settle(); }} placeholder="WQ-000123" autoCapitalize="characters" autoCorrect={false}
+                <Input value={code} onChangeText={(t) => { setCode(t); key.settle(); }} placeholder="WQ-000123-K7M3QX" autoCapitalize="characters" autoCorrect={false}
                   returnKeyType="go" onSubmitEditing={() => { void acceptSticker(code); }} onBlur={() => { if (code.trim()) setCode(parseStickerCode(code)); }} accessibilityLabel="Sticker code" />
               </View>
               <Button label="Scan" variant="primary" onPress={() => setScanning('sticker')} style={{ minWidth: 72 }} />

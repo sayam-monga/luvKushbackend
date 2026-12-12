@@ -1,9 +1,20 @@
 import { execSync } from 'child_process';
+import { PrismaClient } from '@prisma/client';
+import { TEST_DATABASE_URL, testAdminUrl } from './db-url';
 
-/** Creates a fresh test database and applies migrations. Never touches the dev database. */
+/**
+ * Creates a fresh test database and applies migrations. Never touches the dev database.
+ * Talks to Postgres directly (no Docker exec), so it works with the docker-compose database,
+ * a locally installed Postgres, or a CI service container.
+ */
 export default async function () {
-  const url = 'postgresql://wholesaleos:wholesaleos@localhost:5544/wholesaleos_test';
-  process.env.DATABASE_URL = url;
-  execSync(`docker compose -f ../../infrastructure/docker/docker-compose.yml exec -T postgres psql -U wholesaleos -c "DROP DATABASE IF EXISTS wholesaleos_test WITH (FORCE)" -c "CREATE DATABASE wholesaleos_test"`, { stdio: 'ignore' });
-  execSync('npx prisma migrate deploy', { env: { ...process.env, DATABASE_URL: url }, stdio: 'ignore' });
+  process.env.DATABASE_URL = TEST_DATABASE_URL;
+  const admin = new PrismaClient({ datasourceUrl: testAdminUrl() });
+  try {
+    await admin.$executeRawUnsafe('DROP DATABASE IF EXISTS wholesaleos_test WITH (FORCE)');
+    await admin.$executeRawUnsafe('CREATE DATABASE wholesaleos_test');
+  } finally {
+    await admin.$disconnect();
+  }
+  execSync('npx prisma migrate deploy', { env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL }, stdio: 'ignore' });
 }

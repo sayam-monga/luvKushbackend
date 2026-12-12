@@ -7,19 +7,8 @@ import { num, qty } from './format';
 const DECIMALS = 10_000;
 export const round4 = (n: number) => Math.round(n * DECIMALS) / DECIMALS;
 
-/**
- * Printed stickers carry a code like WQ-000123, but a scanner may hand back a URL or text around it.
- * Pull the WQ- code out when present, otherwise return the trimmed input untouched.
- */
-export function parseStickerCode(raw: string): string {
-  const t = raw.trim();
-  const m = /WQ-\d+/i.exec(t);
-  return m ? m[0].toUpperCase() : t;
-}
-
-export function looksLikeSticker(raw: string): boolean {
-  return /WQ-\d+/i.test(raw);
-}
+/** Sticker code parsing is shared with the API so every app reads WQ-000124-K7M3QX the same way. */
+export { looksLikeSticker, parseStickerCode } from '@wholesaleos/contracts';
 
 export const STATUS_LABEL: Record<QrStatus, string> = { BLANK: 'Blank', ACTIVE: 'In stock', EMPTY: 'Empty', VOID: 'Void' };
 export const STATUS_TONE: Record<QrStatus, 'gray' | 'green' | 'amber' | 'red'> = { BLANK: 'gray', ACTIVE: 'green', EMPTY: 'amber', VOID: 'red' };

@@ -80,14 +80,9 @@ function humanize(path: string) {
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function doRefresh(): Promise<boolean> {
-  const refreshToken = sessionStore.getRefreshToken();
-  if (!refreshToken) return false;
   try {
-    const res = await fetch(`${API_URL}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web' },
-      body: JSON.stringify({ refreshToken }),
-    });
+    // Same-origin route: the refresh token travels only as an httpOnly cookie
+    const res = await fetch('/api/session/refresh', { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } });
     if (!res.ok) return false;
     const tokens = (await res.json()) as AuthTokens;
     sessionStore.saveTokens(tokens);
@@ -97,10 +92,15 @@ async function doRefresh(): Promise<boolean> {
   }
 }
 
+/** Gets an access token after a page load, when only the cookie is left. */
+export function ensureAccessToken(): Promise<boolean> {
+  return sessionStore.getAccessToken() ? Promise.resolve(true) : refreshTokens(null);
+}
+
 /**
  * Refresh tokens rotate and a replayed token revokes the session, so two tabs must
- * never refresh with the same token. A cross-tab Web Lock serialises refreshes; inside
- * it we skip the call if another tab already rotated the token while we waited.
+ * never refresh with the same token. A cross-tab Web Lock serialises refreshes; each
+ * refresh reads the cookie when it runs, so it always carries the newest token.
  */
 function refreshTokens(staleAccessToken: string | null): Promise<boolean> {
   if (!refreshInFlight) {
@@ -120,6 +120,7 @@ function refreshTokens(staleAccessToken: string | null): Promise<boolean> {
 let onAuthFailure: () => void = () => {
   if (typeof window === 'undefined') return;
   sessionStore.clear();
+  void fetch('/api/session/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
   if (!window.location.pathname.startsWith('/login')) {
     const next = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.href = `/login?next=${next}`;
@@ -157,6 +158,7 @@ function buildUrl(path: string, query?: Query) {
 export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const useAuth = opts.auth !== false;
   const send = async () => {
+    if (useAuth && !sessionStore.getAccessToken()) await ensureAccessToken();
     const token = useAuth ? sessionStore.getAccessToken() : null;
     const headers: Record<string, string> = { 'X-Client-Platform': 'web', Accept: 'application/json' };
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';

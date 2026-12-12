@@ -4,10 +4,13 @@ import { useRouter } from 'expo-router';
 import { notificationsApi } from '../../lib/api/endpoints';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { Badge, Banner, Button, Card, Row, Screen, SectionTitle, T, Toggle } from '../../components/ui';
+import { Avatar, Badge, Banner, Button, Card, IconBubble, Row, Screen, SectionTitle, T, Toggle } from '../../components/ui';
 import { API_URL } from '../../lib/api/client';
 import { useAuth } from '../../lib/auth';
 import { colors } from '../../lib/theme';
+import { Bell, Banknote, ClipboardList, FileBarChart, Landmark, Ruler, Settings as SettingsIcon } from 'lucide-react-native';
+
+const ic = (Icon: typeof Bell, color: string, bg: string) => <IconBubble bg={bg}><Icon size={20} color={color} /></IconBubble>;
 
 export default function MoreScreen() {
   const router = useRouter();
@@ -18,29 +21,32 @@ export default function MoreScreen() {
 
   return (
     <Screen title="More">
-      <Card padded>
-        <T weight="semibold">{session?.user.name}</T>
+      <Card padded style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <Avatar name={session?.user.name ?? '?'} size={52} />
+        <View style={{ flex: 1 }}>
+        <T v="h2">{session?.user.name}</T>
         <T v="small" color={colors.muted}>{session?.user.email}</T>
         <T v="small" color={colors.muted} style={{ marginTop: 2 }}>{`${session?.tenant.name} · ${session?.role.replace(/_/g, ' ').toLowerCase()}`}</T>
+        </View>
       </Card>
 
       <SectionTitle>Orders</SectionTitle>
       <Card>
-        {can('order.read') && <Row title="Orders" chevron onPress={() => router.push('/orders')} />}
-        <Row title="Notifications" chevron last onPress={() => router.push('/notifications')} right={unread > 0 ? <Badge tone="red">{String(unread)}</Badge> : undefined} />
+        {can('order.read') && <Row leading={ic(ClipboardList, colors.info, colors.infoBg)} title="Orders" chevron onPress={() => router.push('/orders')} />}
+        <Row leading={ic(Bell, colors.text2, colors.subtle)} title="Notifications" chevron last onPress={() => router.push('/notifications')} right={unread > 0 ? <Badge tone="red">{String(unread)}</Badge> : undefined} />
       </Card>
 
       <SectionTitle>Money</SectionTitle>
       <Card>
-        {can('payment.read') && <Row title="Payments" chevron onPress={() => router.push('/payments')} />}
-        {can('payment.read') && <Row title="Cheques in hand" chevron onPress={() => router.push('/payments/cheques')} />}
-        {can('report.read') && <Row title="Outstanding report" chevron last onPress={() => router.push('/reports/outstanding')} />}
+        {can('payment.read') && <Row leading={ic(Banknote, colors.success, colors.successSoft)} title="Payments" chevron onPress={() => router.push('/payments')} />}
+        {can('payment.read') && <Row leading={ic(Landmark, colors.warn, colors.warnSoft)} title="Cheques in hand" chevron onPress={() => router.push('/payments/cheques')} />}
+        {can('report.read') && <Row leading={ic(FileBarChart, colors.danger, colors.dangerSoft)} title="Outstanding report" chevron last onPress={() => router.push('/reports/outstanding')} />}
       </Card>
 
       <SectionTitle>Business</SectionTitle>
       <Card>
-        <Row title="Units" chevron onPress={() => router.push('/units')} />
-        <Row title="Settings" chevron last onPress={() => router.push('/settings')} />
+        <Row leading={ic(Ruler, colors.text2, colors.subtle)} title="Units" chevron onPress={() => router.push('/units')} />
+        <Row leading={ic(SettingsIcon, colors.text2, colors.subtle)} title="Settings" chevron last onPress={() => router.push('/settings')} />
       </Card>
 
       <SectionTitle>Security</SectionTitle>
