@@ -2,13 +2,17 @@ import type { AuthTokens, TenantFeatures } from '@wholesaleos/contracts';
 
 /**
  * Token + session persistence.
- * TODO(hardening): localStorage is readable by any script on the origin (XSS risk).
- * Move the refresh token to an httpOnly cookie via a BFF route before production.
+ *
+ * - Refresh token: never in the page. It lives in an httpOnly cookie set by /api/session/* (see
+ *   app/api/session/[action]/route.ts), so a script injected into the page cannot steal it.
+ * - Access token (15 min): in memory only. After a reload the first API call refreshes it via the cookie.
+ * - Session details (user, tenant, permissions): localStorage, so the UI can render before the first call.
+ *   They are not secrets; the API checks every permission itself.
  */
 
-const ACCESS_KEY = 'wos.accessToken';
-const REFRESH_KEY = 'wos.refreshToken';
 const SESSION_KEY = 'wos.session';
+// Older builds kept tokens in localStorage; wipe them on load
+const LEGACY_KEYS = ['wos.accessToken', 'wos.refreshToken'];
 
 export interface StoredSession {
   user: AuthTokens['user'];
@@ -21,12 +25,13 @@ export interface StoredSession {
 
 const hasStorage = () => typeof window !== 'undefined' && !!window.localStorage;
 
+let accessToken: string | null = null;
+
+if (hasStorage()) for (const k of LEGACY_KEYS) localStorage.removeItem(k);
+
 export const sessionStore = {
   getAccessToken(): string | null {
-    return hasStorage() ? localStorage.getItem(ACCESS_KEY) : null;
-  },
-  getRefreshToken(): string | null {
-    return hasStorage() ? localStorage.getItem(REFRESH_KEY) : null;
+    return accessToken;
   },
   getSession(): StoredSession | null {
     if (!hasStorage()) return null;
@@ -38,10 +43,9 @@ export const sessionStore = {
       return null;
     }
   },
+  /** Stores what the page may keep. Any refresh token in `t` is ignored on purpose. */
   saveTokens(t: AuthTokens) {
-    if (!hasStorage()) return;
-    localStorage.setItem(ACCESS_KEY, t.accessToken);
-    localStorage.setItem(REFRESH_KEY, t.refreshToken);
+    accessToken = t.accessToken;
     this.saveSession({ user: t.user, tenant: t.tenant, role: t.role, permissions: t.permissions, features: t.features });
   },
   saveSession(s: StoredSession) {
@@ -50,9 +54,8 @@ export const sessionStore = {
     window.dispatchEvent(new Event('wos:session'));
   },
   clear() {
+    accessToken = null;
     if (!hasStorage()) return;
-    localStorage.removeItem(ACCESS_KEY);
-    localStorage.removeItem(REFRESH_KEY);
     localStorage.removeItem(SESSION_KEY);
     window.dispatchEvent(new Event('wos:session'));
   },

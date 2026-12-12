@@ -23,12 +23,10 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState<StoredSession | null>(null);
-  const [hasToken, setHasToken] = useState(false);
 
   useEffect(() => {
     const sync = () => {
       setSession(sessionStore.getSession());
-      setHasToken(!!sessionStore.getAccessToken() || !!sessionStore.getRefreshToken());
     };
     sync();
     setReady(true);
@@ -48,6 +46,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Logging out locally matters more than the server acknowledging it
     }
+    await authApi.endSession();
     sessionStore.clear();
   }, []);
 
@@ -60,7 +59,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       ready,
       session,
-      isAuthenticated: hasToken && !!session,
+      // The access token lives in memory and the refresh token in an httpOnly cookie, so the stored
+      // session is the sign of being signed in; a dead cookie sends the user to /login on the first call
+      isAuthenticated: !!session,
       can: (p) => hasPermission(session?.permissions, p),
       // GST is off unless the server says otherwise (tenant default)
       features: { gst: session?.features?.gst === true },
@@ -68,7 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signOut,
       refreshMe,
     }),
-    [ready, session, hasToken, signIn, signOut, refreshMe],
+    [ready, session, signIn, signOut, refreshMe],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
