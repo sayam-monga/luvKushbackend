@@ -1,4 +1,4 @@
-import { createSettings, parseQuickScan, QUICK_SCAN_KEY, serializeQuickScan, type KeyValueStorage } from '../lib/settings';
+import { createSettings, LANG_KEY, parseQuickScan, QUICK_SCAN_KEY, serializeQuickScan, type KeyValueStorage } from '../lib/settings';
 
 const memory = (initial: Record<string, string> = {}): KeyValueStorage & { data: Record<string, string> } => {
   const data = { ...initial };
@@ -26,16 +26,20 @@ describe('quick scan setting', () => {
     expect(s.getQuickScan()).toBe(false); expect(st.data[QUICK_SCAN_KEY]).toBe('0'); expect(seen).toEqual([false]);
   });
   it('shares a pending startup read with a first scan waiting for the saved preference', async () => {
-    let resolveRead!: (value: string | null) => void;
+    const pending = new Map<string, (value: string | null) => void>();
     const st: KeyValueStorage = {
-      get: () => new Promise((resolve) => { resolveRead = resolve; }),
+      get: (k) => new Promise((resolve) => { pending.set(k, resolve); }),
       set: async () => undefined,
     };
     const s = createSettings(st);
     const startup = s.load();
     const firstScan = s.load();
     expect(s.isLoaded()).toBe(false);
-    resolveRead('1');
+    // Reads run one after the other: answer each as it is asked
+    for (let i = 0; i < 10 && !s.isLoaded(); i++) {
+      for (const [k, resolve] of [...pending]) { pending.delete(k); resolve(k === QUICK_SCAN_KEY ? '1' : null); }
+      await Promise.resolve();
+    }
     await Promise.all([startup, firstScan]);
     expect(s.isLoaded()).toBe(true);
     expect(s.getQuickScan()).toBe(true);
@@ -45,7 +49,22 @@ describe('quick scan setting', () => {
     const s = createSettings(broken);
     await s.load();
     expect(s.getQuickScan()).toBe(false);
+    expect(s.getLang()).toBe('hi');
     await s.setQuickScan(true);
     expect(s.getQuickScan()).toBe(true);
+  });
+});
+
+describe('language setting', () => {
+  it('defaults to Hindi, loads and saves the choice, and notifies', async () => {
+    const st = memory({ [LANG_KEY]: 'en' });
+    const s = createSettings(st);
+    expect(s.getLang()).toBe('hi');
+    await s.load();
+    expect(s.getLang()).toBe('en');
+    const seen: string[] = [];
+    s.subscribe(() => seen.push(s.getLang()));
+    await s.setLang('hi');
+    expect(st.data[LANG_KEY]).toBe('hi'); expect(seen).toEqual(['hi']);
   });
 });

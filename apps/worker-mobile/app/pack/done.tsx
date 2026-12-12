@@ -1,18 +1,29 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Check } from 'lucide-react-native';
+import { CircleCheckBig } from 'lucide-react-native';
 import { View } from 'react-native';
-import { Button, Centered, T } from '../../components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button, T } from '../../components/ui';
+import { useT } from '../../lib/settings';
 import { colors } from '../../lib/theme';
 
+/** Whole screen green with a big tick: the order is packed and the owner has been told. */
 export default function Done() {
   const { number } = useLocalSearchParams<{ number?: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const t = useT();
   return (
-    <Centered>
-      <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}><Check size={52} color={colors.white} strokeWidth={3} /></View>
-      <T v="title" align="center">Order ready for dispatch</T>
-      {number ? <T v="h2" weight="regular" color={colors.muted}>{number}</T> : null}
-      <Button label="Back to orders" variant="primary" size="xl" onPress={() => router.replace('/')} style={{ alignSelf: 'stretch', marginTop: 16 }} />
-    </Centered>
+    <View style={{ flex: 1, backgroundColor: colors.ok, padding: 24, paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24, justifyContent: 'space-between' }}>
+      <View />
+      <View style={{ alignItems: 'center', gap: 16 }}>
+        <CircleCheckBig size={160} color={colors.white} strokeWidth={2} />
+        <T v="display" weight="bold" color={colors.white} align="center">{t('done.title')}</T>
+        {number ? <T v="title" weight="semibold" color={colors.white}>{number}</T> : null}
+      </View>
+      <View style={{ gap: 12 }}>
+        <Button label={t('done.next')} variant="inverse" size="xl" onPress={() => router.replace('/orders')} />
+        <Button label={t('pack.back')} variant="onDark" size="xl" onPress={() => router.replace('/')} />
+      </View>
+    </View>
   );
 }

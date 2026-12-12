@@ -4,6 +4,7 @@ import {
   View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowLeft } from 'lucide-react-native';
 import { BTN_H, colors, fonts, hairline, radius, type Weight } from '../lib/theme';
 
 type Variant = 'display' | 'title' | 'h2' | 'body' | 'small' | 'label';
@@ -27,7 +28,7 @@ export function T({ v = 'body', weight, color = colors.text, align, style, child
   );
 }
 
-type BtnVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'urgent' | 'inverse' | 'onDark';
+type BtnVariant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'urgent' | 'inverse' | 'onDark' | 'ok' | 'receive';
 export function Button({ label, onPress, variant = 'secondary', disabled, loading, style, icon, size = 'lg', accessibilityLabel }: {
   label: string; onPress: () => void; variant?: BtnVariant; disabled?: boolean; loading?: boolean; style?: StyleProp<ViewStyle>; icon?: ReactNode; size?: 'lg' | 'xl'; accessibilityLabel?: string;
 }) {
@@ -35,6 +36,8 @@ export function Button({ label, onPress, variant = 'secondary', disabled, loadin
     if (disabled) return colors.subtle;
     switch (variant) {
       case 'primary': return pressed ? colors.accentPressed : colors.accent;
+      case 'ok': return pressed ? colors.okPressed : colors.ok;
+      case 'receive': return pressed ? colors.receivePressed : colors.receive;
       case 'danger': return pressed ? colors.dangerPressed : colors.danger;
       case 'urgent': return pressed ? colors.urgent : colors.urgentStrong;
       case 'inverse': return pressed ? colors.border : colors.white;
@@ -43,14 +46,15 @@ export function Button({ label, onPress, variant = 'secondary', disabled, loadin
       default: return pressed ? colors.pressed : colors.surface;
     }
   };
-  const fg = disabled ? colors.faint : variant === 'primary' || variant === 'danger' || variant === 'urgent' ? colors.white : variant === 'inverse' ? colors.black : variant === 'onDark' ? colors.white : colors.text;
-  const solid = variant === 'primary' || variant === 'danger' || variant === 'urgent' || variant === 'inverse';
+  const filled = variant === 'primary' || variant === 'danger' || variant === 'urgent' || variant === 'ok' || variant === 'receive';
+  const fg = disabled ? colors.faint : filled ? colors.white : variant === 'inverse' ? colors.black : variant === 'onDark' ? colors.white : colors.text;
+  const solid = filled || variant === 'inverse';
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled: !!disabled }}
       disabled={disabled || loading} onPress={onPress}
       style={({ pressed }) => [{
-        minHeight: size === 'xl' ? 72 : BTN_H, borderRadius: radius, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+        minHeight: size === 'xl' ? 80 : BTN_H, borderRadius: radius, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
         backgroundColor: bg(pressed), borderWidth: variant === 'onDark' ? 2 : solid || variant === 'ghost' ? 0 : hairline, borderColor: variant === 'onDark' ? 'rgba(255,255,255,0.75)' : disabled ? colors.border : colors.borderStrong,
       }, style]}
     >
@@ -146,6 +150,51 @@ export function ScreenTitle({ title, right }: { title: string; right?: ReactNode
   return (
     <View style={{ paddingTop: insets.top + 12, paddingHorizontal: 20, paddingBottom: 12, backgroundColor: colors.bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <T v="title">{title}</T>
+      {right}
+    </View>
+  );
+}
+
+/**
+ * Huge square-ish button for the home screen: icon on top, short word under it, optional count badge.
+ * The colour and the icon say what it does before any word is read.
+ */
+export function BigTile({ label, sub, icon, color, pressedColor, onPress, badge, accessibilityLabel }: {
+  label: string; sub?: string; icon: ReactNode; color: string; pressedColor: string; onPress: () => void; badge?: number; accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} onPress={onPress}
+      style={({ pressed }) => ({ flex: 1, minHeight: 180, borderRadius: 24, backgroundColor: pressed ? pressedColor : color, padding: 20, justifyContent: 'center', alignItems: 'center', gap: 12 })}>
+      {badge ? (
+        <View style={{ position: 'absolute', top: 14, right: 14, minWidth: 52, height: 52, borderRadius: 26, paddingHorizontal: 10, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' }}>
+          <T v="h2" weight="bold" color={color}>{badge > 99 ? '99+' : String(badge)}</T>
+        </View>
+      ) : null}
+      {icon}
+      <T v="title" weight="bold" color={colors.white} align="center">{label}</T>
+      {sub ? <T weight="semibold" color={colors.white} align="center" style={{ opacity: 0.9 }}>{sub}</T> : null}
+    </Pressable>
+  );
+}
+
+/** Coloured circle holding an icon: the quick visual signal next to a line or a result. */
+export function IconDot({ color, size = 56, children }: { color: string; size?: number; children: ReactNode }) {
+  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, alignItems: 'center', justifyContent: 'center' }}>{children}</View>;
+}
+
+/** Top bar for stack screens: big back arrow, title, optional right slot. */
+export function TopBar({ title, onBack, right, tone = 'light' }: { title: string; onBack?: () => void; right?: ReactNode; tone?: 'light' | 'dark' }) {
+  const insets = useSafeAreaInsets();
+  const fg = tone === 'dark' ? colors.white : colors.text;
+  return (
+    <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: tone === 'dark' ? colors.black : colors.surface, borderBottomWidth: tone === 'dark' ? 0 : hairline, borderBottomColor: colors.border }}>
+      {onBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={8}
+          style={({ pressed }) => ({ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? colors.pressed : 'transparent' })}>
+          <ArrowLeft size={32} color={fg} strokeWidth={2.5} />
+        </Pressable>
+      ) : <View style={{ width: 12 }} />}
+      <T v="h2" weight="bold" color={fg} numberOfLines={1} style={{ flex: 1 }}>{title}</T>
       {right}
     </View>
   );

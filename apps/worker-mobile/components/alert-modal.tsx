@@ -9,11 +9,14 @@ import { ApiError, errorMessage } from '../lib/api/client';
 import { ordersApi } from '../lib/api/endpoints';
 import { feedback } from '../lib/sound';
 import { colors } from '../lib/theme';
-import { plural } from '../lib/format';
+import { shortNumber } from '../lib/format';
+import { useT } from '../lib/settings';
+import { BellRing, Package } from 'lucide-react-native';
 import { Button, T } from './ui';
 
 function AlertBody() {
   const { current, waiting, dismiss } = useAlerts();
+  const t = useT();
   const router = useRouter();
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
@@ -44,21 +47,22 @@ function AlertBody() {
       <View style={{ gap: 12 }}>
         {urgent ? (
           <View style={{ backgroundColor: colors.urgentStrong, borderRadius: 10, paddingVertical: 12, alignItems: 'center' }}>
-            <T v="h2" weight="bold" color={colors.white}>URGENT</T>
+            <T v="h2" weight="bold" color={colors.white}>{t('orders.urgent')}</T>
           </View>
         ) : null}
-        {waiting > 0 ? <T weight="semibold" color={colors.white}>{plural(waiting, 'more order')} waiting</T> : null}
+        {waiting > 0 ? <T v="h2" weight="semibold" color={colors.white}>{t('alert.more', { n: waiting })}</T> : null}
       </View>
       <View style={{ gap: 14 }}>
-        <T v="display" weight="bold" color={colors.white} style={{ fontSize: 52, lineHeight: 56 }}>NEW ORDER</T>
-        <T v="title" color={colors.white} style={{ fontSize: 30, lineHeight: 38 }}>{current.number}</T>
+        <BellRing size={96} color={colors.white} strokeWidth={2} />
+        <T v="display" weight="bold" color={colors.white} style={{ fontSize: 48, lineHeight: 56 }}>{t('alert.new')}</T>
+        <T weight="bold" color={colors.white} style={{ fontSize: 72, lineHeight: 80 }}>{shortNumber(current.number)}</T>
         {current.customerName ? <T v="h2" weight="medium" color={colors.white}>{current.customerName}</T> : null}
-        {current.itemCount > 0 ? <T v="h2" weight="regular" color="rgba(255,255,255,0.85)">{plural(current.itemCount, 'item')}</T> : null}
+        {current.itemCount > 0 ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Package size={28} color={colors.white} /><T v="h2" weight="semibold" color={colors.white}>{current.itemCount === 1 ? t('orders.item') : t('orders.items', { n: current.itemCount })}</T></View> : null}
         {error ? <View style={{ backgroundColor: colors.danger, borderRadius: 10, padding: 12 }}><T weight="bold" color={colors.white}>{error}</T></View> : null}
       </View>
       <View style={{ gap: 12 }}>
-        <Button label="START PACKING" variant="inverse" size="xl" loading={busy} onPress={() => { void start(); }} />
-        <Button label="Later" variant="onDark" onPress={() => { feedback.stopAll(); dismiss(current.orderId); }} />
+        <Button label={t('alert.start')} variant="inverse" size="xl" loading={busy} onPress={() => { void start(); }} />
+        <Button label={t('alert.later')} variant="onDark" size="xl" onPress={() => { feedback.stopAll(); dismiss(current.orderId); }} />
       </View>
     </View>
   );
