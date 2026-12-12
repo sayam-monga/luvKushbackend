@@ -2,7 +2,7 @@
 
 import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Minus, Plus, Undo2 } from 'lucide-react';
+import { Check, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -111,7 +111,7 @@ function PicksList({ item, onUndo, busy }: { item: OrderItemView; onUndo?: (pick
 
 // ───────────── packing panel ─────────────
 
-interface Pending { box: QrView; take: string }
+interface Pending { box: QrView; take: string; itemId: string }
 
 function stickerProblem(kind: 'QR_NOT_BOUND' | 'QR_VOID' | 'QR_EMPTY', box: QrView): string {
   if (kind === 'QR_NOT_BOUND') return `${box.code} is a blank sticker. Receive or label the stock first.`;
@@ -124,6 +124,7 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
   const [code, setCode] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [shortItem, setShortItem] = useState<OrderItemView | null>(null);
+  const [activeItem, setActiveItem] = useState<OrderItemView | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
   useEffect(() => { scanRef.current?.focus(); }, []);
 
@@ -132,39 +133,43 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
   const [pending, setPending] = useState<Pending | null>(null);
 
   const scan = useMutation({
-    mutationFn: ({ c, quantity }: { c: string; quantity?: string }) => ordersApi.scan(order.id, c, quantity),
+    mutationFn: ({ c, quantity, itemId }: { c: string; quantity?: string; itemId: string }) => ordersApi.scan(order.id, c, quantity, itemId),
     onSuccess: ({ order: o, matched, sticker }) => {
       apply(o);
       const hit = o.items.find((i) => i.id === matched.itemId);
-      const line = hit ? `${hit.description}: ${qty(hit.pickedBase)} of ${qty(hit.baseQuantity)} ${hit.baseUnit}` : `Counted ${matched.description}`;
+      const line = hit ? `${hit.description}: ${qty(hit.pickedBase)} of ${qty(hit.baseQuantity)} ${hit.baseUnit}` : matched.description;
       setMsg({ ok: true, text: sticker ? `${sticker.code}: took ${qty(sticker.taken)}, ${qty(sticker.remainingInBox)} left in the box. ${line}` : line });
       setCode('');
       setPending(null);
       scanRef.current?.focus();
     },
-    // Keep the confirm form open on a rejected quantity so the packer can correct it; a failed loose scan has no form to keep
+    // Keep the confirm form open on a rejected quantity so the packer can correct it.
     onError: (e) => { setMsg({ ok: false, text: qrErrorText(e) }); if (!pending) scanRef.current?.select(); },
   });
 
-  // A sticker is looked up first so the packer can confirm how many to take from the box; any other code
-  // (product barcode or SKU) goes straight to the scan call, which packs loose stock by count
   const lookup = useMutation({
-    mutationFn: (c: string) => qrApi.get(c, order.id).then((box) => ({ box, c })).catch((e) => {
-      if (e instanceof ApiError && e.status === 404 && e.code === 'UNKNOWN_QR') return { box: null, c };
-      throw e;
-    }),
-    onSuccess: ({ box, c }) => {
+    mutationFn: ({ c, itemId }: { c: string; itemId: string }) => qrApi.get(c, order.id, itemId),
+    onSuccess: (box, variables) => {
       setMsg(null);
-      if (!box) { scan.mutate({ c }); return; }
       const problem = box.status === 'BLANK' ? 'QR_NOT_BOUND' : box.status === 'VOID' ? 'QR_VOID' : box.status === 'EMPTY' ? 'QR_EMPTY' : null;
       if (problem) { setMsg({ ok: false, text: stickerProblem(problem, box) }); scanRef.current?.select(); return; }
-      if (!box.forOrder) {
-        const onOrder = order.items.some((i) => i.productId === box.productId);
-        setMsg({ ok: false, text: onOrder ? `${box.productName} is already fully packed.` : `${box.productName} (${box.sku}) is not on this order. Check you have the right box.` });
+      const requestedItem = order.items.find((item) => item.id === variables.itemId);
+      if (!requestedItem || box.productId !== requestedItem.productId) {
+        setMsg({ ok: false, text: `${box.productName ?? box.sku} is not the selected order item. Select its matching line before scanning.` });
         scanRef.current?.select();
         return;
       }
-      setPending({ box, take: box.forOrder.suggested.replace(/\.0+$/, '') });
+      if (!box.forOrder) {
+        setMsg({ ok: false, text: `${box.productName ?? box.sku} is already fully packed.` });
+        scanRef.current?.select();
+        return;
+      }
+      if (box.forOrder.itemId !== requestedItem.id) {
+        setMsg({ ok: false, text: `This sticker matches a different line for ${box.productName ?? box.sku}. Select that line before scanning.` });
+        scanRef.current?.select();
+        return;
+      }
+      setPending({ box, take: box.forOrder.suggested.replace(/\.0+$/, ''), itemId: requestedItem.id });
     },
     onError: (e) => { setMsg({ ok: false, text: qrErrorText(e) }); scanRef.current?.select(); },
   });
@@ -174,11 +179,6 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
     mutationFn: (pickId: string) => ordersApi.undoPick(order.id, pickId),
     onSuccess: (o) => { apply(o); setMsg({ ok: true, text: 'Put back on the box.' }); },
     onError: (e) => setMsg({ ok: false, text: qrErrorText(e) }),
-  });
-  const setPicked = useMutation({
-    mutationFn: ({ item, quantity }: { item: OrderItemView; quantity: number }) => ordersApi.setPicked(order.id, item.id, String(quantity)),
-    onSuccess: apply,
-    onError: (e) => setMsg({ ok: false, text: errorMessage(e) }),
   });
   const short = useMutation({
     mutationFn: ({ item, reason }: { item: OrderItemView; reason: string }) => ordersApi.short(order.id, item.id, reason),
@@ -191,7 +191,7 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
 
   const done = order.items.filter(isDone).length;
   const all = done === order.items.length;
-  const busy = setPicked.isPending || undo.isPending || scan.isPending;
+  const busy = undo.isPending || scan.isPending || lookup.isPending;
 
   return (
     <Card>
@@ -202,20 +202,23 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
       <div className="flex flex-wrap items-center gap-3 border-b border-zinc-200 p-3">
         <form
           className="flex items-center gap-2"
-          onSubmit={(e) => { e.preventDefault(); if (code.trim() && !pending && !lookup.isPending) lookup.mutate(code.trim().toUpperCase()); }}
+          onSubmit={(e) => { e.preventDefault(); if (code.trim() && activeItem && !pending && !lookup.isPending) lookup.mutate({ c: code.trim().toUpperCase(), itemId: activeItem.id }); }}
         >
           <div className="w-72">
             <Input
               ref={scanRef}
               value={code}
               onChange={(e) => { setCode(e.target.value); if (pending) setPending(null); }}
-              placeholder="Scan or type a sticker code"
+              placeholder={activeItem ? 'Scan this item’s box sticker' : 'Select an item below first'}
               aria-label="Sticker code"
               className="font-mono"
               autoComplete="off"
+              disabled={!activeItem || !!pending}
             />
           </div>
-          <Button type="submit" loading={lookup.isPending} disabled={!!pending}>Find box</Button>
+          <Button type="submit" loading={lookup.isPending} disabled={!activeItem || !!pending}>Find box</Button>
+          {activeItem && <span className="text-[13px] text-zinc-600">Packing <span className="font-medium text-zinc-900">{activeItem.description}</span></span>}
+          {activeItem && <Button type="button" size="sm" disabled={!!pending || lookup.isPending} onClick={() => { setActiveItem(null); setPending(null); setCode(''); setMsg(null); }}>Change item</Button>}
         </form>
         {msg && !pending && <span role="status" className={cn('text-[13px]', msg.ok ? 'text-emerald-700' : 'text-red-700')} data-testid="pack-msg">{msg.text}</span>}
       </div>
@@ -223,7 +226,7 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
         <form
           data-testid="take-confirm"
           className="flex flex-wrap items-center gap-3 border-b border-zinc-200 bg-zinc-50 px-3 py-2.5 text-[13px]"
-          onSubmit={(e) => { e.preventDefault(); if (Number(pending.take) > 0) scan.mutate({ c: pending.box.code, quantity: pending.take }); }}
+          onSubmit={(e) => { e.preventDefault(); if (Number(pending.take) > 0) scan.mutate({ c: pending.box.code, quantity: pending.take, itemId: pending.itemId }); }}
           onKeyDown={(e) => { if (e.key === 'Escape') { setPending(null); scanRef.current?.focus(); } }}
         >
           <span className="text-zinc-700">
@@ -254,14 +257,13 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
             <tr>
               <th className={table.th}>Product</th>
               <th className={table.thNum}>Packed / needed</th>
-              <th className={`${table.th} text-center`}>Pack loose (no sticker)</th>
+              <th className={table.th}>Pack this item</th>
               <th className={table.th}>State</th>
               <th className={table.th}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {order.items.map((i) => {
-              const picked = Number(i.pickedQuantity), need = Number(i.quantity);
               const full = isFull(i);
               const left = Number(i.baseQuantity) - Number(i.pickedBase);
               return (
@@ -276,27 +278,9 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
                     {i.unitCode !== i.baseUnit && <div className="text-[12px] text-zinc-500">ordered {qty(i.quantity)} {i.unitCode}</div>}
                   </td>
                   <td className={table.td}>
-                    <div className="flex items-center justify-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`One less ${i.description}, loose`}
-                        disabled={busy || picked <= 0}
-                        onClick={() => setPicked.mutate({ item: i, quantity: Math.max(0, Math.ceil(picked) - 1) })}
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-300 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40"
-                      >
-                        <Minus className="h-3.5 w-3.5" strokeWidth={2} />
-                      </button>
-                      <span className="w-14 text-center tabular-nums text-zinc-900" title={`In ${i.unitCode}`}>{qty(i.pickedQuantity)} {i.unitCode}</span>
-                      <button
-                        type="button"
-                        aria-label={`One more ${i.description}, loose`}
-                        disabled={busy || full}
-                        onClick={() => setPicked.mutate({ item: i, quantity: Math.min(need, Math.floor(picked) + 1) })}
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-300 text-zinc-600 hover:bg-zinc-50 disabled:opacity-40"
-                      >
-                        <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                      </button>
-                    </div>
+                    <Button size="sm" variant={activeItem?.id === i.id ? 'primary' : 'secondary'} disabled={busy || full || !!pending || lookup.isPending} onClick={() => { setActiveItem(i); setPending(null); setCode(''); setMsg(null); scanRef.current?.focus(); }}>
+                      {activeItem?.id === i.id ? 'Scanning this item' : 'Scan box'}
+                    </Button>
                   </td>
                   <td className={table.td}>
                     {full ? (
@@ -309,7 +293,6 @@ function PackingPanel({ order, onChange }: { order: OrderView; onChange: (o: Ord
                   </td>
                   <td className={`${table.td} text-right`}>
                     {!full && !i.isShort && <Button size="sm" variant="ghost" onClick={() => setShortItem(i)}>Can&apos;t find all</Button>}
-                    {!full && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicked.mutate({ item: i, quantity: need })}>Rest loose</Button>}
                   </td>
                 </tr>
               );

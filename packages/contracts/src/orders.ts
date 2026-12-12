@@ -24,6 +24,8 @@ export type CreateOrderRequest = z.infer<typeof createOrderRequest>;
 export const scanItemRequest = z.object({
   code: z.string().trim().min(1).max(100),
   quantity: positiveDecimal.optional(),
+  /** When packing a selected line, constrain the scan to that exact order item. */
+  itemId: uuid.optional(),
 });
 export type ScanItemRequest = z.infer<typeof scanItemRequest>;
 

@@ -164,7 +164,7 @@ export interface ScanResult {
 }
 
 export const qrApi = {
-  get: (code: string, orderId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId }),
+  get: (code: string, orderId?: string, itemId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId, itemId }),
   reconciliation: (q: { search?: string; onlyUnstickered?: boolean }) => api.get<StickerReconciliationRow[]>('/qr/reconciliation', q),
   bind: (code: string, body: { productId: string; quantity: string; mode: 'RECEIVE' | 'TAG_EXISTING' }, idempotencyKey: string) =>
     api.post<QrView>(`/qr/${encodeURIComponent(code)}/bind`, body, { idempotencyKey }),
@@ -179,8 +179,8 @@ export const ordersApi = {
   create: (body: CreateOrderRequest, idempotencyKey: string) => api.post<OrderView>('/orders', body, { idempotencyKey }),
   cancel: (id: string, reason: string) => api.post<OrderView>(`/orders/${id}/cancel`, { reason }),
   start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
-  scan: (id: string, code: string, quantity?: string) =>
-    api.post<ScanResult>(`/orders/${id}/scan`, { code, ...(quantity ? { quantity } : {}) }),
+  scan: (id: string, code: string, quantity?: string, itemId?: string) =>
+    api.post<ScanResult>(`/orders/${id}/scan`, { code, ...(quantity ? { quantity } : {}), ...(itemId ? { itemId } : {}) }),
   undoPick: (id: string, pickId: string) => api.post<OrderView>(`/orders/${id}/picks/${pickId}/undo`),
   setPicked: (id: string, itemId: string, quantity: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity }),
   short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),

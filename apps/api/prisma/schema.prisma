@@ -263,6 +263,7 @@ model ProductUnit {
   conversionFactor Decimal @map("conversion_factor") @db.Decimal(19, 4)
   sellingPrice     Decimal @map("selling_price") @db.Decimal(19, 4)
   isBase           Boolean @default(false) @map("is_base")
+  isDefaultPack    Boolean @default(false) @map("is_default_pack")
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 

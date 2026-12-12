@@ -1,5 +1,5 @@
 import type { OrderItemView } from '@wholesaleos/contracts';
-import { canMarkReady, initialPackState, lineProgress, lineState, looseLines, needText, orderProgress, packedText, packReducer, pickLabel, qty, readySummary, scanErrorBanner } from '../lib/packing';
+import { canMarkReady, initialPackState, lineProgress, lineState, looseLines, needText, orderProgress, packedText, packReducer, pickLabel, qrMatchesItem, qty, readySummary, scanErrorBanner } from '../lib/packing';
 
 /** Base-unit figures are what packing is judged on: `picked`/`need` here are pieces, the line unit is a box of 10. */
 const item = (over: Partial<OrderItemView> & { picked?: string; need?: string } = {}): OrderItemView => {
@@ -25,6 +25,11 @@ describe('line completeness', () => {
   it('progress is clamped', () => {
     expect(lineProgress(item({ picked: '10' }))).toBe(0.5);
     expect(lineProgress(item({ picked: '90' }))).toBe(1);
+  });
+  it('keeps a scanned sticker scoped to the selected item and product', () => {
+    expect(qrMatchesItem({ productId: 'p', forOrder: { itemId: 'i1', needed: '5', suggested: '5' } }, 'i1', 'p')).toBe(true);
+    expect(qrMatchesItem({ productId: 'other', forOrder: { itemId: 'i1', needed: '5', suggested: '5' } }, 'i1', 'p')).toBe(false);
+    expect(qrMatchesItem({ productId: 'p', forOrder: { itemId: 'i2', needed: '5', suggested: '5' } }, 'i1', 'p')).toBe(false);
   });
   it('counts finished lines', () => {
     expect(orderProgress([item(), item({ id: 'b', picked: '20' }), item({ id: 'c', isShort: true })])).toEqual({ finished: 2, total: 3 });

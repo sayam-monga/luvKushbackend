@@ -1,12 +1,11 @@
 import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { adjustQrRequest, bindQrRequest, BindQrRequest, createQrBatchRequest, qrListQuery, voidQrRequest } from '@wholesaleos/contracts';
+import { adjustQrRequest, bindQrRequest, BindQrRequest, createQrBatchRequest, qrListQuery, qrLookupQuery, voidQrRequest } from '@wholesaleos/contracts';
 import { z } from 'zod';
 import { Ctx, RequestContext, RequirePermissions } from '../common/context';
 import { ZodPipe } from '../common/zod.pipe';
 import { InventoryModule } from '../inventory/inventory.module';
 import { QrService } from './qr.service';
 
-const orderQuery = z.object({ orderId: z.string().uuid().optional() });
 const reconQuery = z.object({ search: z.string().optional(), onlyUnstickered: z.coerce.boolean().default(false) });
 
 @Controller('qr')
@@ -29,7 +28,7 @@ export class QrController {
   list(@Ctx() ctx: RequestContext, @Query(new ZodPipe(qrListQuery)) q: z.infer<typeof qrListQuery>) { return this.qr.list(ctx, q); }
 
   @Get(':code') @RequirePermissions('inventory.read')
-  get(@Ctx() ctx: RequestContext, @Param('code') code: string, @Query(new ZodPipe(orderQuery)) q: z.infer<typeof orderQuery>) { return this.qr.get(ctx, code, q.orderId); }
+  get(@Ctx() ctx: RequestContext, @Param('code') code: string, @Query(new ZodPipe(qrLookupQuery)) q: z.infer<typeof qrLookupQuery>) { return this.qr.get(ctx, code, q.orderId, q.itemId); }
 
   @Post(':code/bind') @HttpCode(200) @RequirePermissions('inventory.add')
   bind(@Ctx() ctx: RequestContext, @Param('code') code: string, @Body(new ZodPipe(bindQrRequest)) body: BindQrRequest, @Headers('idempotency-key') key?: string) {

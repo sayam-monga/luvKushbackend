@@ -11,15 +11,15 @@ import { ApiError, errorMessage } from '../../lib/api/errors';
 import { useAuth } from '../../lib/auth';
 import { dateTime, money, num, qty } from '../../lib/format';
 import { haptic } from '../../lib/haptics';
-import { boxProblem, clampQuantity, initialTake, looksLikeSticker, parseStickerCode, problemMessage, stickerError, takeLimit, tookMessage } from '../../lib/stickers';
+import { boxProblem, clampQuantity, initialTake, parseStickerCode, problemMessage, stickerError, takeLimit, tookMessage } from '../../lib/stickers';
 import { colors, hairline } from '../../lib/theme';
 
 const EVENT_LABEL: Record<string, string> = {
   CREATED: 'Sent to warehouse', PICKING_STARTED: 'Packing started', READY: 'Ready', CANCELLED: 'Cancelled', INVOICED: 'Billed', SHORT: 'Reported short', TAKEN_OVER: 'Packing taken over',
 };
 
-function PackLine({ it, busy, onScan, onLoose, onShort, onUndo }: {
-  it: OrderItemView; busy: boolean; onScan: () => void; onLoose: () => void; onShort: () => void; onUndo: (pickId: string) => void;
+function PackLine({ it, busy, onScan, onShort, onUndo }: {
+  it: OrderItemView; busy: boolean; onScan: () => void; onShort: () => void; onUndo: (pickId: string) => void;
 }) {
   const done = num(it.pickedBase) >= num(it.baseQuantity);
   const sameUnit = it.unitCode === it.baseUnit;
@@ -43,7 +43,6 @@ function PackLine({ it, busy, onScan, onLoose, onShort, onUndo }: {
       ))}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
         <Button small variant="primary" label="Scan box" disabled={busy || done} onPress={onScan} />
-        <Button small label="Pack loose" disabled={busy || done} onPress={onLoose} />
         <Button small variant="danger" label="Short" disabled={busy || done} onPress={onShort} />
       </View>
     </View>
@@ -57,6 +56,7 @@ export default function OrderDetailScreen() {
   const { can, session } = useAuth();
   const q = useQuery({ queryKey: ['orders', 'detail', id], queryFn: () => ordersApi.get(id) });
   const [scanning, setScanning] = useState(false);
+  const [scanItem, setScanItem] = useState<OrderItemView | null>(null);
   const [dialog, setDialog] = useState<'cancel' | 'short' | 'bill' | null>(null);
   const [reason, setReason] = useState('');
   const [shortItem, setShortItem] = useState<OrderItemView | null>(null);
@@ -67,8 +67,6 @@ export default function OrderDetailScreen() {
   const [takeText, setTakeText] = useState('');
   const [took, setTook] = useState<string | null>(null);
   const [lastTook, setLastTook] = useState<string | null>(null);
-  const [looseItem, setLooseItem] = useState<OrderItemView | null>(null);
-  const [looseText, setLooseText] = useState('');
 
   const apply = (o: OrderView) => {
     qc.setQueryData(['orders', 'detail', id], o);
@@ -77,15 +75,14 @@ export default function OrderDetailScreen() {
   };
   const start = useMutation({ mutationFn: () => ordersApi.start(id, takeover), onSuccess: (o) => { haptic.success(); setTakeover(false); apply(o); },
     onError: (e) => { if (e instanceof ApiError && e.code === 'ORDER_BEING_PACKED') setTakeover(true); } });
-  const setPicked = useMutation({ mutationFn: (v: { itemId: string; quantity: string }) => ordersApi.setPicked(id, v.itemId, v.quantity), onSuccess: (o) => { setLooseItem(null); apply(o); } });
   const undo = useMutation({ mutationFn: (pickId: string) => ordersApi.undoPick(id, pickId), onSuccess: (o) => { haptic.warning(); setLastTook(null); apply(o); } });
   const take = useMutation({
-    mutationFn: (v: { code: string; quantity: string }) => ordersApi.scan(id, v.code, v.quantity),
+    mutationFn: (v: { code: string; quantity: string; itemId: string }) => ordersApi.scan(id, v.code, v.quantity, v.itemId),
     onSuccess: (r) => {
       haptic.success();
       apply(r.order);
       for (const k of ['stock', 'recon', 'stickers']) void qc.invalidateQueries({ queryKey: [k] });
-      const msg = r.sticker ? tookMessage(r.sticker.taken, r.sticker.remainingInBox, r.order.items.find((i) => i.id === r.matched.itemId)?.baseUnit ?? '') : `Counted ${r.matched.description}`;
+      const msg = r.sticker ? tookMessage(r.sticker.taken, r.sticker.remainingInBox, r.order.items.find((i) => i.id === r.matched.itemId)?.baseUnit ?? '') : 'No sticker was recorded for this scan.';
       setTook(msg); setLastTook(msg);
     },
   });
@@ -117,7 +114,6 @@ export default function OrderDetailScreen() {
     if (o.status === 'PENDING' && canPick) return <Button label="Pack it myself" variant="primary" loading={start.isPending} onPress={() => start.mutate()} />;
     if (packing) return (
       <View style={{ gap: 10 }}>
-        <Button label="Scan a box" onPress={() => setScanning(true)} />
         <Button label="Order ready" variant="primary" loading={ready.isPending} onPress={() => ready.mutate()} />
       </View>
     );
@@ -142,15 +138,14 @@ export default function OrderDetailScreen() {
         {takeover && <Banner tone="amber" title="Already being packed">Someone else started this order. You can take it over.</Banner>}
         {takeover && <View style={{ marginBottom: 12 }}><Button label="Take over packing" variant="primary" loading={start.isPending} onPress={() => start.mutate()} /></View>}
         {lastTook && packing ? <Banner tone="green">{lastTook}</Banner> : null}
-        {!takeover && <ErrorBanner error={start.error ?? setPicked.error ?? undo.error ?? ready.error} />}
+        {!takeover && <ErrorBanner error={start.error ?? undo.error ?? ready.error} />}
       </View>
 
       <SectionTitle right={<T v="small" num color={colors.muted}>{`${o.itemsPicked} of ${o.itemsTotal} packed`}</T>}>Items</SectionTitle>
       <Card>
         {o.items.map((it) => packing ? (
-          <PackLine key={it.id} it={it} busy={setPicked.isPending || undo.isPending}
-            onScan={() => setScanning(true)}
-            onLoose={() => { setPicked.reset(); setLooseItem(it); setLooseText(String(num(it.quantity))); }}
+          <PackLine key={it.id} it={it} busy={undo.isPending}
+            onScan={() => { setScanItem(it); setBox(null); setScanning(true); }}
             onUndo={(pickId) => undo.mutate(pickId)}
             onShort={() => { setShortItem(it); setReason(''); short.reset(); setDialog('short'); }} />
         ) : (
@@ -161,7 +156,7 @@ export default function OrderDetailScreen() {
         ))}
       </Card>
       {o.subtotal ? <T v="small" color={colors.muted} style={{ marginTop: 8 }}>{`Items total before tax and round-off: ${money(o.subtotal)} (estimate until billed)`}</T> : null}
-      {packing && !allDone ? <T v="caption" color={colors.muted} style={{ marginTop: 8 }}>Scan the sticker on each box and choose how many to take. Pack loose only for stock with no sticker. Mark an item Short if there is not enough stock.</T> : null}
+      {packing && !allDone ? <T v="caption" color={colors.muted} style={{ marginTop: 8 }}>Choose an item and scan one of its box stickers. The box and order quantities are shown before you confirm. Mark an item Short if there is not enough stock.</T> : null}
 
       {o.invoiceId ? <View style={{ marginTop: 16 }}><Button label="Open bill" onPress={() => router.push(`/invoices/${o.invoiceId}`)} /></View> : null}
       {(o.status === 'PENDING' || o.status === 'PICKING' || o.status === 'READY') && can('order.cancel') && (
@@ -177,32 +172,31 @@ export default function OrderDetailScreen() {
         </>
       )}
 
-      <ScannerModal open={scanning} onClose={() => setScanning(false)} title={`Scan a box for ${o.number}`}
+      <ScannerModal open={scanning} onClose={() => setScanning(false)} title={`Scan ${scanItem?.description ?? 'a box'}`}
         onCode={async (raw) => {
+          if (!scanItem) return { ok: false, message: 'Choose an order item first.' };
           const code = parseStickerCode(raw);
           try {
-            const v = await qrApi.get(code, id);
+            const v = await qrApi.get(code, id, scanItem.id);
             const problem = boxProblem(v, o.items);
+            if (['QR_NOT_BOUND', 'QR_VOID', 'QR_EMPTY'].includes(problem ?? '')) return { ok: false, message: problemMessage(problem!) };
+            if (v.productId !== scanItem.productId || (v.forOrder && v.forOrder.itemId !== scanItem.id)) {
+              return { ok: false, message: `This sticker is for ${v.productName ?? v.sku}, not ${scanItem.description}. Choose the matching order item.` };
+            }
+            if (!v.forOrder) return { ok: false, message: `${scanItem.description} is already fully packed.` };
             if (problem) return { ok: false, message: problemMessage(problem) };
             const limit = takeLimit(v.remainingQty, v.forOrder?.needed);
             take.reset(); setTook(null); setBox(v);
             setTakeText(initialTake(v.forOrder?.suggested, limit));
             return { ok: true, message: `${v.code} found` };
-          } catch (e) {
-            // Not a registered sticker: a product barcode counts loose stock, or the server explains why not
-            if (e instanceof ApiError && e.code === 'UNKNOWN_QR' && !looksLikeSticker(raw)) {
-              try { const r = await ordersApi.scan(id, raw.trim()); apply(r.order); haptic.success(); return { ok: true, message: `Counted 1 loose: ${r.matched.description}` }; }
-              catch (e2) { return { ok: false, message: stickerError(e2) }; }
-            }
-            return { ok: false, message: stickerError(e) };
-          }
+          } catch (e) { return { ok: false, message: stickerError(e) }; }
         }} />
 
       <Sheet open={!!box} onClose={() => setBox(null)} title={took ? 'Taken' : `Take from ${box?.code ?? ''}`}
         footer={took ? (
           <><Button label="Done" flex onPress={() => setBox(null)} /><Button label="Scan next box" variant="primary" flex onPress={() => { setBox(null); setScanning(true); }} /></>
         ) : (
-          <><Button label="Cancel" flex onPress={() => setBox(null)} /><Button label={takeClamp.value ? `Take ${qty(takeClamp.value)}` : 'Take'} variant="primary" flex disabled={takeClamp.value === null} loading={take.isPending} onPress={() => { if (box && takeClamp.value) take.mutate({ code: box.code, quantity: String(takeClamp.value) }); }} /></>
+          <><Button label="Cancel" flex onPress={() => setBox(null)} /><Button label={takeClamp.value ? `Take ${qty(takeClamp.value)}` : 'Take'} variant="primary" flex disabled={takeClamp.value === null || !box?.forOrder?.itemId} loading={take.isPending} onPress={() => { if (box?.forOrder?.itemId && takeClamp.value) take.mutate({ code: box.code, quantity: String(takeClamp.value), itemId: box.forOrder.itemId }); }} /></>
         )}>
         {box ? (
           <>
@@ -226,16 +220,6 @@ export default function OrderDetailScreen() {
             )}
           </>
         ) : null}
-      </Sheet>
-
-      <Sheet open={!!looseItem} onClose={() => setLooseItem(null)} title="Pack loose (no sticker)"
-        footer={<><Button label="Cancel" flex onPress={() => setLooseItem(null)} /><Button label="Save count" variant="primary" flex loading={setPicked.isPending} disabled={looseText.trim() === '' || !(Number(looseText) >= 0)} onPress={() => setPicked.mutate({ itemId: looseItem!.id, quantity: looseText.trim() })} /></>}>
-        <T weight="semibold">{looseItem?.description}</T>
-        <T color={colors.text2} style={{ marginVertical: 8 }}>Use this only for stock that has no sticker. Boxes with stickers must be scanned.</T>
-        <Field label={`Total packed so far (${looseItem?.unitCode ?? ''})`} hint={`Ordered ${qty(looseItem?.quantity)} ${looseItem?.unitCode ?? ''}`}>
-          <Input value={looseText} onChangeText={setLooseText} numeric keyboardType="decimal-pad" accessibilityLabel="Loose count" />
-        </Field>
-        {setPicked.error ? <Banner tone="red">{stickerError(setPicked.error)}</Banner> : null}
       </Sheet>
 
       <Sheet open={dialog === 'short'} onClose={() => setDialog(null)} title="Report short"

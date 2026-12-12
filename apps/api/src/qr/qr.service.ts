@@ -80,7 +80,11 @@ export class QrService {
       q.boundBy ? db.user.findUnique({ where: { id: q.boundBy }, select: { name: true } }) : null,
     ]);
     const baseUnit = product ? await db.unit.findUnique({ where: { id: product.baseUnitId }, select: { code: true } }) : null;
-    const usual = product ? product.units.reduce((m, u) => (u.conversionFactor.greaterThan(m) ? u.conversionFactor : m), dec(1)) : null;
+    const defaultPack = product?.units.find((u) => !u.isBase && u.isDefaultPack);
+    // Largest-unit fallback preserves the previous receiving default for older or incomplete product setups.
+    const usual = product
+      ? defaultPack?.conversionFactor ?? product.units.reduce((m, u) => (u.conversionFactor.greaterThan(m) ? u.conversionFactor : m), dec(1))
+      : null;
     return {
       id: q.id, code: q.code, status: q.status, productId: q.productId, sku: product?.sku ?? null, productName: product?.name ?? null,
       baseUnit: baseUnit?.code ?? null, usualBoxQty: usual ? f(usual) : null,
@@ -101,12 +105,19 @@ export class QrService {
     return tx.qrCode.findUnique({ where: { tenantId_code: { tenantId, code } } });
   }
 
-  async get(ctx: RequestContext, code: string, orderId?: string): Promise<QrView> {
+  async get(ctx: RequestContext, code: string, orderId?: string, itemId?: string): Promise<QrView> {
     const q = await this.findOrThrow(this.prisma, ctx.tenantId, code);
     const v = await this.view(this.prisma, ctx.tenantId, q);
-    if (orderId && q.productId) {
-      const lines = await this.prisma.orderItem.findMany({ where: { tenantId: ctx.tenantId, orderId, productId: q.productId }, orderBy: { lineNo: 'asc' } });
-      const open = lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
+    if (orderId && itemId) {
+      const selected = await this.prisma.orderItem.findFirst({ where: { id: itemId, tenantId: ctx.tenantId, orderId } });
+      if (!selected) throw new NotFoundException('Order item not found');
+      if (q.productId === selected.productId && selected.pickedBase.lessThan(selected.baseQuantity)) {
+        const needed = selected.baseQuantity.sub(selected.pickedBase);
+        v.forOrder = { itemId: selected.id, needed: f(needed), suggested: f(Prisma.Decimal.min(needed, q.remainingQty)) };
+      } else v.forOrder = null;
+    } else if (orderId && q.productId) {
+      const open = (await this.prisma.orderItem.findMany({ where: { tenantId: ctx.tenantId, orderId, productId: q.productId }, orderBy: { lineNo: 'asc' } }))
+        .find((l) => l.pickedBase.lessThan(l.baseQuantity));
       if (open) {
         const needed = open.baseQuantity.sub(open.pickedBase);
         v.forOrder = { itemId: open.id, needed: f(needed), suggested: f(Prisma.Decimal.min(needed, q.remainingQty)) };

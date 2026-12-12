@@ -1,4 +1,4 @@
-import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
+import type { OrderItemView, OrderView, QrView } from '@wholesaleos/contracts';
 import { bodyAwareMessage, type ApiErrorBody } from './api/errors';
 
 /** Pure packing logic: no React, no network. The screen renders what these functions say. */
@@ -40,6 +40,11 @@ export function orderProgress(items: OrderItemView[]) {
 
 export function openLines(items: OrderItemView[]) {
   return items.filter((i) => lineState(i) === 'open');
+}
+
+/** Client guard for item-scoped scans; the API repeats this check before consuming any box quantity. */
+export function qrMatchesItem(view: Pick<QrView, 'productId' | 'forOrder'>, itemId: string, productId: string): boolean {
+  return (!view.productId || view.productId === productId) && (!view.forOrder?.itemId || view.forOrder.itemId === itemId);
 }
 
 /** Lines holding stock that was packed without a sticker (code null). An order is never finished on those: every box must be scanned. */
