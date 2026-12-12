@@ -41,7 +41,8 @@
 - Receiving: scan a blank sticker, pick the product, confirm the quantity in the box (default usual box, adjustable) -> sticker is bound, stock rises by that amount
 - Packing: scanning a sticker takes the quantity the order needs (adjustable) from that box; the box stays active with the rest; undo/cancel puts it back
 - Existing stock can be labelled without changing counts (TAG_EXISTING, owner/manager); reconciliation shows labelled vs unlabelled stock
-- Loose (unlabelled) stock can still be packed by count, but only up to the unlabelled amount
+- Strict packing: an order cannot be marked ready while any item was packed without a scanned sticker
+- Sticker codes carry a random part (WQ-000124-K7M3QX) so guessed or home-printed codes never scan; old WQ-000123 codes still work
 - Void + replace a lost/damaged sticker moves its remaining quantity; box count corrections write a stock adjustment
 - Part boxes bill per base unit at the same rate; whole boxes bill in the ordered unit
 
@@ -54,10 +55,17 @@
   automatically, oldest first, and is not shown as a choice (owner decision, 2026-12-09)
 - Cancelling is allowed for posted invoices; a GST credit-note flow comes with returns
 
+## Done: Apps and hardening
+- Owner web (Next.js), owner Android and warehouse worker Android (Expo) on the shared API and contracts
+- Owner web keeps the refresh token in an httpOnly cookie (same-origin /api/session routes); access token in memory only
+- CI on every push and pull request: API tests against Postgres, app typechecks and tests, web build
+
 ## Next
-- Phase 3: orders + lifecycle state machine, picking/dispatch, Socket.IO events after commit
+- Warehouse app redesign for low-literacy workers: pictures, colours, sounds, one task per screen
+- Owner app UI and UX clean-up
 - Phase 4 remainder: credit notes/returns, expenses, suppliers, purchases, P&L/balance sheet, PDF invoices
-- Phase 5–7: owner web (Next.js), owner Android (Expo), worker Android (Expo)
+- Push notifications (on hold by owner decision)
+- Redis adapter for Socket.IO so the API can run more than one instance
 - Postgres row-level security as a second tenant-isolation layer
 
 ## Open business decisions (SDD §12): need owner/CA input
