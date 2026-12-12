@@ -13,13 +13,13 @@ import { colors, fonts, hairline, radius, TOUCH, type Weight } from '../lib/them
 
 type Variant = 'largeTitle' | 'title' | 'h2' | 'body' | 'small' | 'caption' | 'label';
 const VARIANTS: Record<Variant, TextStyle & { w: Weight }> = {
-  largeTitle: { fontSize: 30, lineHeight: 36, w: 'semibold', letterSpacing: -0.5 },
-  title: { fontSize: 22, lineHeight: 28, w: 'semibold', letterSpacing: -0.3 },
-  h2: { fontSize: 17, lineHeight: 22, w: 'semibold' },
-  body: { fontSize: 15, lineHeight: 21, w: 'regular' },
-  small: { fontSize: 13, lineHeight: 18, w: 'regular' },
-  caption: { fontSize: 12, lineHeight: 16, w: 'regular' },
-  label: { fontSize: 13, lineHeight: 18, w: 'medium' },
+  largeTitle: { fontSize: 32, lineHeight: 38, w: 'semibold', letterSpacing: -0.6 },
+  title: { fontSize: 24, lineHeight: 30, w: 'semibold', letterSpacing: -0.3 },
+  h2: { fontSize: 18, lineHeight: 24, w: 'semibold' },
+  body: { fontSize: 16, lineHeight: 22, w: 'regular' },
+  small: { fontSize: 14, lineHeight: 19, w: 'regular' },
+  caption: { fontSize: 13, lineHeight: 17, w: 'regular' },
+  label: { fontSize: 14, lineHeight: 19, w: 'semibold' },
 };
 
 export interface TProps extends TextProps {
@@ -66,7 +66,7 @@ export function Divider() {
 export function SectionTitle({ children, right, first }: { children: ReactNode; right?: ReactNode; first?: boolean }) {
   return (
     <View style={[s.sectionTitle, first && { marginTop: 0 }]}>
-      <T v="label" color={colors.muted}>{children}</T>
+      <T v="h2" color={colors.text}>{children}</T>
       {right}
     </View>
   );
@@ -130,9 +130,13 @@ export function Screen({ children, title, right, onRefresh, footer, scroll = tru
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
 export function Button({
-  label, onPress, variant = 'secondary', loading, disabled, small, flex, style, testID,
+  label, onPress, variant = 'secondary', loading, disabled, small, flex, style, testID, icon, big,
 }: {
   label: string; onPress?: () => void; variant?: ButtonVariant; loading?: boolean; disabled?: boolean; small?: boolean; flex?: boolean; style?: ViewStyle; testID?: string;
+  /** Icon drawn before the label, in the label's colour. Gets `size` and `color`. */
+  icon?: (p: { size: number; color: string }) => ReactNode;
+  /** Taller button for the one main action of a screen. */
+  big?: boolean;
 }) {
   const off = disabled || loading;
   const palette = {
@@ -151,13 +155,18 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         s.btn,
-        { backgroundColor: pressed ? palette.bgP : palette.bg, borderColor: palette.bd, minHeight: small ? 36 : TOUCH, paddingHorizontal: small ? 12 : 16 },
+        { backgroundColor: pressed ? palette.bgP : palette.bg, borderColor: palette.bd, minHeight: small ? 38 : big ? 56 : TOUCH, paddingHorizontal: small ? 12 : 16, gap: 8 },
         flex && { flex: 1 },
         off && { opacity: 0.5 },
         style,
       ]}
     >
-      {loading ? <ActivityIndicator size="small" color={palette.fg} /> : <T v={small ? 'small' : 'body'} weight="medium" color={palette.fg}>{label}</T>}
+      {loading ? <ActivityIndicator size="small" color={palette.fg} /> : (
+        <>
+          {icon ? icon({ size: small ? 16 : 20, color: palette.fg }) : null}
+          <T v={small ? 'small' : big ? 'h2' : 'body'} weight="semibold" color={palette.fg}>{label}</T>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -304,14 +313,14 @@ const TONES: Record<Tone, { bg: string; fg: string; bd: string }> = {
   amber: { bg: colors.warnSoft, fg: colors.warn, bd: colors.warnBorder },
   red: { bg: colors.dangerSoft, fg: colors.danger, bd: colors.dangerBorder },
   green: { bg: colors.successSoft, fg: colors.success, bd: colors.successBorder },
-  accent: { bg: colors.accentSoft, fg: colors.accent, bd: '#99F6E4' },
+  accent: { bg: colors.accentSoft, fg: colors.accent, bd: colors.accentBorder },
 };
 
 export function Badge({ children, tone = 'gray' }: { children: string; tone?: Tone }) {
   const t = TONES[tone];
   return (
     <View style={[s.badge, { backgroundColor: t.bg, borderColor: t.bd }]}>
-      <T v="caption" weight="medium" color={t.fg}>{children}</T>
+      <T v="caption" weight="semibold" color={t.fg}>{children}</T>
     </View>
   );
 }
@@ -356,14 +365,17 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
 // ───────────── Rows and tiles ─────────────
 
 export function Row({
-  title, subtitle, right, rightSub, onPress, chevron, last, badge,
+  title, subtitle, right, rightSub, onPress, chevron, last, badge, leading,
 }: {
   title: ReactNode; subtitle?: ReactNode; right?: ReactNode; rightSub?: ReactNode; onPress?: () => void; chevron?: boolean; last?: boolean; badge?: ReactNode;
+  /** Icon or avatar at the start of the row */
+  leading?: ReactNode;
 }) {
   const content = (
     <View style={[s.row, !last && s.rowBorder]}>
+      {leading ? <View style={{ marginRight: 12 }}>{leading}</View> : null}
       <View style={{ flex: 1, paddingRight: 12 }}>
-        {typeof title === 'string' ? <T weight="medium" numberOfLines={1}>{title}</T> : title}
+        {typeof title === 'string' ? <T weight="semibold" numberOfLines={1}>{title}</T> : title}
         {typeof subtitle === 'string' ? <T v="small" color={colors.muted} numberOfLines={1}>{subtitle}</T> : subtitle}
         {badge ? <View style={{ marginTop: 4, flexDirection: 'row' }}>{badge}</View> : null}
       </View>
@@ -384,12 +396,19 @@ export function Row({
   );
 }
 
-export function Stat({ label, value, sub, tone = 'default', onPress }: { label: string; value: string; sub?: string; tone?: 'default' | 'danger' | 'warn'; onPress?: () => void }) {
-  const color = tone === 'danger' ? colors.danger : tone === 'warn' ? colors.warn : colors.text;
+export function Stat({ label, value, sub, tone = 'default', onPress, icon }: {
+  label: string; value: string; sub?: string; tone?: 'default' | 'danger' | 'warn' | 'good' | 'info'; onPress?: () => void;
+  icon?: (p: { size: number; color: string }) => ReactNode;
+}) {
+  const color = tone === 'danger' ? colors.danger : tone === 'warn' ? colors.warn : tone === 'good' ? colors.success : tone === 'info' ? colors.info : colors.text;
+  const soft = tone === 'danger' ? colors.dangerSoft : tone === 'warn' ? colors.warnSoft : tone === 'good' ? colors.successSoft : tone === 'info' ? colors.infoBg : colors.subtle;
   const inner = (
     <View style={s.stat}>
-      <T v="caption" color={colors.muted}>{label}</T>
-      <T v="h2" weight="semibold" color={color} num style={{ marginTop: 4 }} numberOfLines={1} adjustsFontSizeToFit>{value}</T>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {icon ? <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: soft, alignItems: 'center', justifyContent: 'center' }}>{icon({ size: 18, color })}</View> : null}
+        <T v="small" weight="medium" color={colors.text2} style={{ flex: 1 }} numberOfLines={2}>{label}</T>
+      </View>
+      <T v="title" weight="semibold" color={color} num style={{ marginTop: 8 }} numberOfLines={1} adjustsFontSizeToFit>{value}</T>
       {sub ? <T v="caption" color={colors.muted} style={{ marginTop: 2 }} numberOfLines={1}>{sub}</T> : null}
     </View>
   );
@@ -440,7 +459,7 @@ const s = StyleSheet.create({
   content: { padding: 16 },
   largeTitleRow: { flexDirection: 'row', alignItems: 'center', paddingBottom: 12 },
   card: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: hairline, borderRadius: radius, overflow: 'hidden' },
-  sectionTitle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 20, marginBottom: 8 },
+  sectionTitle: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 24, marginBottom: 10 },
   footer: { backgroundColor: colors.surface, borderTopWidth: hairline, borderTopColor: colors.border, paddingHorizontal: 16, paddingTop: 12 },
   btn: { borderWidth: hairline, borderRadius: radius, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
   input: {
@@ -459,16 +478,16 @@ const s = StyleSheet.create({
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: TOUCH, paddingHorizontal: 14, borderRadius: radius, borderWidth: hairline, borderColor: colors.borderStrong, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  badge: { borderWidth: hairline, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1, alignSelf: 'flex-start' },
+  badge: { borderWidth: hairline, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, alignSelf: 'flex-start' },
   banner: { borderWidth: hairline, borderRadius: radius, padding: 12, gap: 2, marginBottom: 12 },
   center: { padding: 32, alignItems: 'center', justifyContent: 'center' },
   empty: { padding: 28, alignItems: 'center', gap: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, minHeight: 56 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, minHeight: 64 },
   rowBorder: { borderBottomWidth: hairline, borderBottomColor: colors.border },
-  stat: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: hairline, borderRadius: radius, padding: 12, minHeight: 78 },
+  stat: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: hairline, borderRadius: radius, padding: 14, minHeight: 104 },
   kv: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', paddingVertical: 4 },
   sheetBackdrop: { flex: 1, backgroundColor: 'rgba(24,24,27,0.4)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 12, borderTopRightRadius: 12, maxHeight: '88%' },
+  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '88%' },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: hairline, borderBottomColor: colors.border },
   sheetFooter: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 12, borderTopWidth: hairline, borderTopColor: colors.border },
 });
@@ -506,5 +525,35 @@ export function DateInput({ value, onChange, invalid, accessibilityLabel }: { va
       accessibilityLabel={accessibilityLabel}
       autoCorrect={false}
     />
+  );
+}
+
+/** Round initials badge for people and businesses, so a long list is scannable by shape and colour. */
+const AVATAR_COLORS = ['#0F766E', '#1D4ED8', '#7C3AED', '#B45309', '#BE123C', '#047857', '#4338CA', '#0E7490'];
+export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const initials = ((words[0]?.[0] ?? '?') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: AVATAR_COLORS[h % AVATAR_COLORS.length], alignItems: 'center', justifyContent: 'center' }}>
+      <T weight="semibold" color={colors.white} style={{ fontSize: size * 0.38, lineHeight: size * 0.46 }}>{initials}</T>
+    </View>
+  );
+}
+
+/** Square icon in a soft circle: the leading mark for action rows and tiles. */
+export function IconBubble({ color, bg, size = 40, children }: { color?: string; bg: string; size?: number; children: ReactNode }) {
+  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', borderColor: color, borderWidth: 0 }}>{children}</View>;
+}
+
+/** Big icon button for the home grid: icon on a coloured square, label under it. */
+export function ActionTile({ label, onPress, color, icon }: { label: string; onPress: () => void; color: string; icon: (p: { size: number; color: string }) => ReactNode }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => ({ flex: 1, minHeight: 104, borderRadius: radius + 4, backgroundColor: pressed ? colors.pressed : colors.surface, borderWidth: hairline, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 10 })}>
+      <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: color, alignItems: 'center', justifyContent: 'center' }}>{icon({ size: 28, color: colors.white })}</View>
+      <T v="small" weight="semibold" align="center" numberOfLines={2}>{label}</T>
+    </Pressable>
   );
 }

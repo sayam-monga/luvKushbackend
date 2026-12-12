@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { BalanceText } from '../../components/balance';
 import { PagedList } from '../../components/list';
-import { Button, Row, Screen, SearchInput, T } from '../../components/ui';
+import { Avatar, Button, Row, Screen, SearchInput, T } from '../../components/ui';
 import { customersApi, reportsApi } from '../../lib/api/endpoints';
 import { useAuth } from '../../lib/auth';
 import { money, num } from '../../lib/format';
@@ -42,6 +42,7 @@ export default function CustomersScreen() {
           const b = balanceOf(c.id);
           return (
             <Row
+              leading={<Avatar name={c.name} />}
               title={c.name}
               subtitle={[c.code, c.phone].filter(Boolean).join(' · ')}
               right={balances.data ? <BalanceText balance={b?.balance ?? '0'} /> : undefined}

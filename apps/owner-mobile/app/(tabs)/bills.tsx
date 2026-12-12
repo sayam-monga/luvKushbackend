@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { PagedList } from '../../components/list';
 import { BillBadge } from '../../components/status';
-import { Button, Check, Money, Row, Screen, SearchInput, Segmented, T } from '../../components/ui';
+import { Avatar, Button, Check, Money, Row, Screen, SearchInput, Segmented, T } from '../../components/ui';
 import { isOpeningBalanceNumber } from '../../lib/money';
 import { invoicesApi } from '../../lib/api/endpoints';
 import { useAuth } from '../../lib/auth';
@@ -58,6 +58,7 @@ export default function BillsScreen() {
         }
         renderItem={(i) => (
           <Row
+            leading={<Avatar name={i.customerName} />}
             title={i.customerName}
             subtitle={`${i.number ?? 'Draft'} · ${date(i.invoiceDate)}${isOpeningBalanceNumber(i.number) ? ' · Opening balance' : ''}`}
             right={<Money value={i.grandTotal} weight="medium" />}

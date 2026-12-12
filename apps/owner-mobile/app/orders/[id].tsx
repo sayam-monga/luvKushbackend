@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { OrderStatusBadge } from '../../components/order-status';
 import { ScannerModal } from '../../components/scanner';
+import { FilePlus2 } from 'lucide-react-native';
 import { Banner, Button, Card, Check, ErrorBanner, ErrorState, Field, Input, Loading, Money, Row, Screen, SectionTitle, Sheet, T } from '../../components/ui';
 import { ordersApi, qrApi } from '../../lib/api/endpoints';
 import { ApiError, errorMessage } from '../../lib/api/errors';
@@ -111,13 +112,13 @@ export default function OrderDetailScreen() {
   const takeClamp = clampQuantity(takeText, takeMax);
 
   const footer = (() => {
-    if (o.status === 'PENDING' && canPick) return <Button label="Pack it myself" variant="primary" loading={start.isPending} onPress={() => start.mutate()} />;
+    if (o.status === 'PENDING' && canPick) return <Button label="Pack it myself" variant="primary" big loading={start.isPending} onPress={() => start.mutate()} />;
     if (packing) return (
       <View style={{ gap: 10 }}>
-        <Button label="Order ready" variant="primary" loading={ready.isPending} onPress={() => ready.mutate()} />
+        <Button label="Order ready" variant="primary" big loading={ready.isPending} onPress={() => ready.mutate()} />
       </View>
     );
-    if (o.status === 'READY' && can('invoice.create')) return <Button label="Create bill" variant="primary" onPress={() => { bill.reset(); setPostBill(false); setDialog('bill'); }} />;
+    if (o.status === 'READY' && can('invoice.create')) return <Button label="Create bill" variant="primary" big icon={(p) => <FilePlus2 {...p} />} onPress={() => { bill.reset(); setPostBill(false); setDialog('bill'); }} />;
     return undefined;
   })();
 
