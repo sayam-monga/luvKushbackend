@@ -24,6 +24,12 @@ export function looksLikeSticker(raw: string): boolean {
 export const STATUS_LABEL: Record<QrStatus, string> = { BLANK: 'Blank', ACTIVE: 'In stock', EMPTY: 'Empty', VOID: 'Void' };
 export const STATUS_TONE: Record<QrStatus, 'gray' | 'green' | 'amber' | 'red'> = { BLANK: 'gray', ACTIVE: 'green', EMPTY: 'amber', VOID: 'red' };
 
+export type LabelMode = 'TAG_EXISTING' | 'RECEIVE';
+/** Receiving is the safe default because it clearly represents newly arrived goods. */
+export function initialLabelMode(mode: string | undefined, canTagExisting: boolean): LabelMode {
+  return mode === 'TAG_EXISTING' && canTagExisting ? 'TAG_EXISTING' : 'RECEIVE';
+}
+
 export const BIND_MODE_LABEL: Record<string, string> = {
   RECEIVE: 'Received as new stock',
   TAG_EXISTING: 'Labelled existing stock',

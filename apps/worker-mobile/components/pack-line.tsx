@@ -7,7 +7,7 @@ import { colors, hairline, radius } from '../lib/theme';
 import { Button, ProgressBar, T } from './ui';
 
 /** One order line. Always in the product's base unit (pieces), because stickers are. Flashes when a scan hits it. */
-export function PackLine({ item, flashNonce, onPress, onScan }: { item: OrderItemView; flashNonce: number; onPress: () => void; onScan: () => void }) {
+export function PackLine({ item, flashNonce, onPress, onScan, disabled = false }: { item: OrderItemView; flashNonce: number; onPress: () => void; onScan: () => void; disabled?: boolean }) {
   const state = lineState(item);
   const flash = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -48,7 +48,7 @@ export function PackLine({ item, flashNonce, onPress, onScan }: { item: OrderIte
           </View>
         ) : null}
       </Pressable>
-      <Button label="Scan boxes for this item" variant="primary" size="lg" disabled={state === 'done'} onPress={onScan} />
+      <Button label="Scan boxes for this item" variant="primary" size="lg" disabled={disabled || state === 'done'} onPress={onScan} />
     </Animated.View>
   );
 }

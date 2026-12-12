@@ -39,7 +39,7 @@ export default function StickersScreen() {
 
       <SectionTitle>Stock</SectionTitle>
       <Card>
-        {can('inventory.add') && <Row title="Label existing stock" subtitle="Put stickers on boxes already on the shelf" chevron onPress={() => router.push('/stickers/label')} />}
+        {can('inventory.add') && <Row title="Label existing stock" subtitle="Put stickers on boxes already on the shelf" chevron onPress={() => router.push('/stickers/label?mode=TAG_EXISTING')} />}
         {can('inventory.add') && <Row title="New stock arrived" subtitle="Receive goods box by box" chevron onPress={() => router.push('/stickers/label?mode=RECEIVE')} />}
         <Row title="Reconciliation" subtitle={left === undefined ? 'Stock, labelled and still to label' : left === 0 ? 'Everything is labelled' : `${left} product${left === 1 ? '' : 's'} still to label`}
           chevron last onPress={() => router.push('/stickers/reconciliation')} />

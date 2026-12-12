@@ -102,8 +102,9 @@ export default function Receive() {
     return (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScreenTitle title="Receive stock" />
+        <ReceiveSteps step={1} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
-          <T color={colors.text2}>Choose the product first. Then scan one blank sticker for each box.</T>
+          <T color={colors.text2}>First choose the product. Next enter how many boxes arrived, then scan one sticker for each box.</T>
           <Button label="Scan product label" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} onPress={() => setScanner('pick')} />
           <T color={colors.muted} align="center">or find the product</T>
           <Input label="Search by name or SKU" value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize="none" />
@@ -128,6 +129,7 @@ export default function Receive() {
     return (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScreenTitle title="Receive stock" />
+        <ReceiveSteps step={2} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
           <View style={[card, { padding: 16, gap: 6 }]}>
             <T v="h2">{s.product.name}</T>
@@ -137,11 +139,12 @@ export default function Receive() {
           <Input label="How many boxes arrived?" value={expectedBoxesText} onChangeText={setExpectedBoxesText} keyboardType="number-pad" inputMode="numeric" />
           <T v="small" color={colors.muted}>You will scan one sticker for each box. You can correct the quantity inside each box before confirming it.</T>
           {s.boxes.length > 0 ? <T weight="semibold" color={colors.text2}>{`${s.boxes.length} boxes are already bound to this SKU. Set the full expected count, including those boxes.`}</T> : null}
-          <Button label="Continue to sticker scanning" variant="primary" size="xl" disabled={!parseExpectedBoxes(expectedBoxesText) || (parseExpectedBoxes(expectedBoxesText) ?? 0) < s.boxes.length} onPress={() => {
+          <Button label="Start scanning" variant="primary" size="xl" disabled={!parseExpectedBoxes(expectedBoxesText) || (parseExpectedBoxes(expectedBoxesText) ?? 0) < s.boxes.length} onPress={() => {
             const count = parseExpectedBoxes(expectedBoxesText);
             if (count) dispatch({ type: 'set_expected_boxes', count });
           }} />
-          {s.boxes.length === 0 ? <Button label="Choose a different product" onPress={() => { dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); }} /> : null}
+          {s.boxes.length ? <T v="small" color={colors.muted}>Confirmed boxes are already saved to stock. You can switch products and come back later to receive more.</T> : null}
+          <Button label={s.boxes.length ? 'Save and switch product' : 'Choose a different product'} onPress={() => { dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); }} />
         </ScrollView>
       </KeyboardAvoidingView>
     );
@@ -173,6 +176,7 @@ export default function Receive() {
   return (
     <View style={{ flex: 1 }}>
       <ScreenTitle title="Receive stock" />
+      <ReceiveSteps step={3} />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
         <View style={[card, { padding: 16, gap: 10 }]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -180,7 +184,7 @@ export default function Receive() {
               <T v="h2">{s.product.name}</T>
               <T color={colors.muted}>{s.product.sku}</T>
             </View>
-            {s.boxes.length === 0 ? <Button label="Change" disabled={!canChangeTarget} onPress={() => { receiveSession.current += 1; dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); setOutcome(null); }} style={{ minHeight: 48 }} /> : null}
+            <Button label="Change product" disabled={!canChangeTarget} onPress={() => { receiveSession.current += 1; dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); setOutcome(null); }} style={{ minHeight: 48 }} />
           </View>
           <View style={{ height: 1, backgroundColor: colors.border }} />
           <T color={colors.text2}>Default full box: <T weight="bold">{qty(s.defaultQty)} {unit}</T></T>
@@ -231,6 +235,21 @@ export default function Receive() {
           {Array.from({ length: progressSlots }, (_, i) => <View key={i} style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: i < filledSlots ? colors.accent : colors.borderStrong }} />)}
         </View>
       </ScannerModal>
+    </View>
+  );
+}
+
+function ReceiveSteps({ step }: { step: 1 | 2 | 3 }) {
+  const labels = ['Product', 'Box count', 'Scan'];
+  return (
+    <View accessibilityLabel={`Step ${step} of 3: ${labels[step - 1]}`} style={{ flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}>
+      {labels.map((label, index) => {
+        const active = index + 1 === step;
+        const done = index + 1 < step;
+        return <View key={label} style={{ flex: 1, minHeight: 36, borderRadius: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: active || done ? colors.accentSoft : colors.subtle }}>
+          <T v="small" weight={active || done ? 'semibold' : 'regular'} color={active || done ? colors.accent : colors.muted}>{`${index + 1}. ${label}`}</T>
+        </View>;
+      })}
     </View>
   );
 }

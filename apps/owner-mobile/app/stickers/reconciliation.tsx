@@ -37,7 +37,7 @@ export default function ReconciliationScreen() {
                 rightSub={v.done ? undefined : <T v="caption" color={colors.muted}>to label</T>}
                 chevron={canLabel && !v.done}
                 last={i === a.length - 1}
-                onPress={canLabel && !v.done ? () => router.push(`/stickers/label?productId=${r.productId}`) : undefined} />
+                onPress={canLabel && !v.done ? () => router.push(`/stickers/label?mode=TAG_EXISTING&productId=${r.productId}`) : undefined} />
             );
           })}
         </Card>
