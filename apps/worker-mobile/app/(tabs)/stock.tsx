@@ -8,53 +8,67 @@ import { ScannerModal, type ScanOutcome } from '../../components/scanner';
 import { Banner, Button, card, Input, ScreenTitle, T } from '../../components/ui';
 import { ApiError, errorMessage } from '../../lib/api/client';
 import { productsApi, qrApi, type ProductLite } from '../../lib/api/endpoints';
-import { clampBoxQty, initialReceive, isDefaultQty, MAX_BOX_QTY, parseBoxQty, receiveReducer, receiveTotal, type ReceiveProduct } from '../../lib/receive';
+import { clampBoxQty, initialReceive, isDefaultQty, MAX_BOX_QTY, MIN_BOX_QTY, parseBoxQty, parseExpectedBoxes, receiveProgress, receiveReducer, receiveTotal, type ReceiveProduct } from '../../lib/receive';
+import { quantityStepForUnit } from '../../lib/take';
 import { qty } from '../../lib/packing';
 import { feedback } from '../../lib/sound';
 import { colors } from '../../lib/theme';
 
 const toReceiveProduct = (p: ProductLite): ReceiveProduct => ({ id: p.id, sku: p.sku, name: p.name, units: p.units, baseUnit: p.units.find((u) => u.isBase)?.unitCode ?? 'PCS' });
-
 /** Receive goods: choose the product once, then scan one blank sticker per box. */
 export default function Receive() {
   const [s, dispatch] = useReducer(receiveReducer, initialReceive);
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [expectedBoxesText, setExpectedBoxesText] = useState('');
   const [scanner, setScanner] = useState<null | 'pick' | 'sticker'>(null);
   const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
   const [busy, setBusy] = useState(false);
+  const [quantityValid, setQuantityValid] = useState(true);
   const [bindError, setBindError] = useState<string | null>(null);
   // One idempotency key per (sticker, quantity) submission: a retry after a lost reply reuses it and books the box once
   const keyRef = useRef<{ code: string; quantity: number; key: string } | null>(null);
   const sRef = useRef(s); sRef.current = s;
+  const receiveSession = useRef(0);
 
   useEffect(() => { const t = setTimeout(() => setDebounced(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   const results = useQuery({ queryKey: ['products', 'search', debounced], queryFn: () => productsApi.search(debounced), enabled: debounced.length >= 2 && !s.product });
 
   const unit = s.product?.baseUnit ?? '';
+  const boxStep = quantityStepForUnit(unit);
   const total = receiveTotal(s.boxes);
+  const progress = receiveProgress(s);
+  const canChangeTarget = !busy && !s.pending;
 
-  const onPickCode = async (code: string): Promise<ScanOutcome> => {
+  const onPickCode = async (code: string): Promise<ScanOutcome | null> => {
+    const session = receiveSession.current;
     try {
       const p = await productsApi.byCode(code);
-      feedback.success(); dispatch({ type: 'select_product', product: toReceiveProduct(p) }); setScanner(null);
+      if (session !== receiveSession.current) return { ok: false, title: 'Product selection cancelled' };
+      receiveSession.current += 1;
+      feedback.success(); dispatch({ type: 'select_product', product: toReceiveProduct(p) }); setExpectedBoxesText(''); setScanner(null);
       return { ok: true, title: p.name };
-    } catch { feedback.error(); return { ok: false, title: 'Unknown label', message: 'No product matches this code.' }; }
+    } catch { if (session !== receiveSession.current) return null; feedback.error(); return { ok: false, title: 'Unknown label', message: 'No product matches this code.' }; }
   };
 
   const onStickerCode = async (code: string): Promise<ScanOutcome | null> => {
+    const session = receiveSession.current;
+    const productId = sRef.current.product?.id;
     setBindError(null); setOutcome(null);
+    if (receiveProgress(sRef.current).complete) return { ok: false, title: 'All planned boxes received', message: 'Finish this receiving session before scanning more stickers.' };
     try {
       const v = await qrApi.get(code);
+      if (session !== receiveSession.current || sRef.current.product?.id !== productId) return null;
       if (v.status !== 'BLANK') {
         feedback.error();
         const body = v.status === 'VOID' ? { status: 'VOID' } : { productName: v.productName, remainingQty: v.remainingQty };
         return { ok: false, title: 'Sticker already used', message: errorMessage(new ApiError(422, { code: 'QR_ALREADY_USED', ...body })) };
       }
       if (sRef.current.boxes.some((b) => b.code === v.code)) { feedback.error(); return { ok: false, title: 'Already received', message: `${v.code} was already received in this session.` }; }
-      dispatch({ type: 'scanned', code: v.code });
+      setQuantityValid(true); dispatch({ type: 'scanned', code: v.code });
       return null;
     } catch (e) {
+      if (session !== receiveSession.current || sRef.current.product?.id !== productId) return null;
       feedback.error();
       const c = e instanceof ApiError ? e.code : '';
       return { ok: false, title: c === 'UNKNOWN_QR' ? 'Unknown sticker' : 'Scan failed', message: errorMessage(e) };
@@ -95,7 +109,7 @@ export default function Receive() {
           <Input label="Search by name or SKU" value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize="none" />
           {results.error ? <Banner tone="error" title={errorMessage(results.error)} /> : null}
           {(results.data?.items ?? []).map((p) => (
-            <Pressable key={p.id} accessibilityRole="button" onPress={() => dispatch({ type: 'select_product', product: toReceiveProduct(p) })}
+            <Pressable key={p.id} accessibilityRole="button" onPress={() => { receiveSession.current += 1; dispatch({ type: 'select_product', product: toReceiveProduct(p) }); setExpectedBoxesText(''); }}
               style={({ pressed }) => [card, { padding: 16, minHeight: 64, justifyContent: 'center', backgroundColor: pressed ? colors.pressed : colors.surface }]}>
               <T weight="semibold">{p.name}</T>
               <T v="small" color={colors.muted}>{p.sku}</T>
@@ -103,12 +117,39 @@ export default function Receive() {
           ))}
           {debounced.length >= 2 && results.data && !results.data.items.length ? <T color={colors.muted} align="center">No product found.</T> : null}
         </ScrollView>
-        <ScannerModal open={scanner === 'pick'} onClose={() => setScanner(null)} onCode={onPickCode} title="Scan product label" doneLabel="Cancel" />
+        <ScannerModal open={scanner === 'pick'} onClose={() => { receiveSession.current += 1; setScanner(null); }} onCode={onPickCode} title="Scan product label" doneLabel="Cancel" />
+      </KeyboardAvoidingView>
+    );
+  }
+
+  if (s.expectedBoxes === null) {
+    const boxUnit = s.product.units.find((u) => !u.isBase && u.isDefaultPack)
+      ?? s.product.units.filter((u) => !u.isBase).sort((a, b) => Number(b.conversionFactor) - Number(a.conversionFactor))[0];
+    return (
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScreenTitle title="Receive stock" />
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 14 }}>
+          <View style={[card, { padding: 16, gap: 6 }]}>
+            <T v="h2">{s.product.name}</T>
+            <T color={colors.muted}>{s.product.sku}</T>
+            {boxUnit ? <T color={colors.text2}>Default: 1 {boxUnit.unitCode} = {qty(boxUnit.conversionFactor)} {unit}</T> : <T color={colors.text2}>Base unit: {unit}</T>}
+          </View>
+          <Input label="How many boxes arrived?" value={expectedBoxesText} onChangeText={setExpectedBoxesText} keyboardType="number-pad" inputMode="numeric" />
+          <T v="small" color={colors.muted}>You will scan one sticker for each box. You can correct the quantity inside each box before confirming it.</T>
+          {s.boxes.length > 0 ? <T weight="semibold" color={colors.text2}>{`${s.boxes.length} boxes are already bound to this SKU. Set the full expected count, including those boxes.`}</T> : null}
+          <Button label="Continue to sticker scanning" variant="primary" size="xl" disabled={!parseExpectedBoxes(expectedBoxesText) || (parseExpectedBoxes(expectedBoxesText) ?? 0) < s.boxes.length} onPress={() => {
+            const count = parseExpectedBoxes(expectedBoxesText);
+            if (count) dispatch({ type: 'set_expected_boxes', count });
+          }} />
+          {s.boxes.length === 0 ? <Button label="Choose a different product" onPress={() => { dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); }} /> : null}
+        </ScrollView>
       </KeyboardAvoidingView>
     );
   }
 
   const pending = s.pending;
+  const progressSlots = Math.min(progress.expected, RECEIVE_PROGRESS_DOTS);
+  const filledSlots = progress.expected && progress.received > 0 ? Math.ceil((progress.received / progress.expected) * progressSlots) : 0;
   const panel = pending ? (
     <PanelCard>
       <View style={{ gap: 2 }}>
@@ -117,14 +158,14 @@ export default function Receive() {
         <T v="small" color={colors.muted}>{s.product.sku}</T>
       </View>
       <T weight="semibold" color={colors.text2}>How many {unit} are in this box?</T>
-      <QtyAdjust label="Quantity in box" unit={unit} value={pending.quantity} parse={parseBoxQty}
-        onChange={(n) => dispatch({ type: 'set_quantity', quantity: n })} canDec={pending.quantity > 1} canInc={pending.quantity < MAX_BOX_QTY} />
+      <QtyAdjust label="Quantity in box" unit={unit} value={pending.quantity} parse={(text) => parseBoxQty(text, boxStep)} decimal={boxStep < 1} step={boxStep} onValidityChange={setQuantityValid}
+        onChange={(n) => dispatch({ type: 'set_quantity', quantity: n })} canDec={pending.quantity > (boxStep === 1 ? 1 : MIN_BOX_QTY)} canInc={pending.quantity < MAX_BOX_QTY} />
       <T v="small" color={isDefaultQty(s) ? colors.muted : colors.urgent}>
         {isDefaultQty(s) ? `Usual full box: ${qty(s.defaultQty)} ${unit}. Change it for a part box.` : `Part box. Usual full box is ${qty(s.defaultQty)} ${unit}.`}
       </T>
       {bindError ? <Banner tone="error" title={bindError} /> : null}
-      <Button label={`Confirm ${qty(pending.quantity)} ${unit}`} variant="primary" size="xl" loading={busy} onPress={() => { void confirm(); }} />
-      <Button label="Cancel" onPress={() => { setBindError(null); dispatch({ type: 'cancel_pending' }); }} />
+      <Button label={`Confirm ${qty(pending.quantity)} ${unit}`} variant="primary" size="xl" disabled={!quantityValid} loading={busy} onPress={() => { void confirm(); }} />
+      <Button label="Cancel" disabled={busy} onPress={() => { setQuantityValid(true); setBindError(null); dispatch({ type: 'cancel_pending' }); }} />
       <T v="small" color={colors.muted} align="center">Once confirmed, only a manager can undo this box.</T>
     </PanelCard>
   ) : null;
@@ -139,19 +180,23 @@ export default function Receive() {
               <T v="h2">{s.product.name}</T>
               <T color={colors.muted}>{s.product.sku}</T>
             </View>
-            <Button label="Change" onPress={() => { dispatch({ type: 'reset' }); setSearch(''); setOutcome(null); }} style={{ minHeight: 48 }} />
+            {s.boxes.length === 0 ? <Button label="Change" disabled={!canChangeTarget} onPress={() => { receiveSession.current += 1; dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); setOutcome(null); }} style={{ minHeight: 48 }} /> : null}
           </View>
           <View style={{ height: 1, backgroundColor: colors.border }} />
-          <T color={colors.text2}>Usual full box: <T weight="bold">{qty(s.defaultQty)} {unit}</T></T>
+          <T color={colors.text2}>Default full box: <T weight="bold">{qty(s.defaultQty)} {unit}</T></T>
         </View>
         {s.notice ? <Banner tone="error" title={s.notice} /> : null}
 
         <View style={[card, { padding: 16, gap: 4 }]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-            <T v="label" color={colors.muted}>Received now</T>
-            <T weight="semibold" color={colors.text2}>{s.boxes.length} {s.boxes.length === 1 ? 'box' : 'boxes'}</T>
+            <T v="label" color={colors.muted}>Receiving progress</T>
+            <T weight="semibold" color={colors.text2}>{progress.received} of {progress.expected} boxes</T>
           </View>
-          {s.boxes.length === 0 ? <T color={colors.muted} style={{ paddingVertical: 12 }}>No boxes yet. Tap Scan sticker.</T> : null}
+          <Button label="Change expected count" disabled={!canChangeTarget} onPress={() => { receiveSession.current += 1; setExpectedBoxesText(String(progress.expected)); dispatch({ type: 'change_expected_boxes' }); setScanner(null); }} />
+          <View accessibilityLabel={`${progress.received} of ${progress.expected} boxes received`} accessibilityRole="progressbar" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingVertical: 8 }}>
+            {Array.from({ length: progressSlots }, (_, i) => <View key={i} style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: i < filledSlots ? colors.accent : colors.borderStrong }} />)}
+          </View>
+          {s.boxes.length === 0 ? <T color={colors.muted} style={{ paddingVertical: 12 }}>No boxes yet. Scan the first sticker.</T> : null}
           {[...s.boxes].reverse().map((b) => (
             <View key={b.code} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 48, borderBottomWidth: 1, borderBottomColor: colors.border }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Check size={20} color={colors.accent} strokeWidth={3} /><T weight="semibold">{b.code}</T></View>
@@ -167,17 +212,28 @@ export default function Receive() {
         </View>
       </ScrollView>
       <View style={{ padding: 16, gap: 10, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }}>
-        <Button label="SCAN STICKER" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} onPress={() => { setOutcome(null); setScanner('sticker'); }} />
+        {progress.complete
+          ? <Button label="Finish receiving" variant="primary" size="xl" onPress={() => { receiveSession.current += 1; dispatch({ type: 'reset' }); setExpectedBoxesText(''); setSearch(''); setOutcome(null); }} />
+          : <>
+            <Button label="SCAN STICKER" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} disabled={busy || progress.complete} onPress={() => { setOutcome(null); setScanner('sticker'); }} />
+            {progress.received > 0 ? <Button label={`Finish with ${progress.received} boxes`} variant="secondary" disabled={!canChangeTarget} onPress={() => { dispatch({ type: 'set_expected_boxes', count: progress.received }); }} /> : null}
+          </>}
       </View>
 
-      <ScannerModal open={scanner === 'sticker'} onClose={closeScanner} onCode={onStickerCode} title="Scan box stickers" hint="Scan a blank sticker on the box."
+      <ScannerModal open={scanner === 'sticker'} onClose={() => { receiveSession.current += 1; closeScanner(); }} onCode={onStickerCode} title="Scan box stickers" hint="Scan a blank sticker on the box."
         panel={panel} outcome={outcome} onOutcome={setOutcome}>
         <T weight="semibold" color={colors.white} numberOfLines={1}>{s.product.name}</T>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <T weight="bold" color={colors.white}>{s.boxes.length} {s.boxes.length === 1 ? 'box' : 'boxes'} received</T>
+          <T weight="bold" color={colors.white}>{progress.received} of {progress.expected} boxes</T>
           <T weight="bold" color={colors.white}>{qty(total)} {unit}</T>
+        </View>
+        <View accessibilityLabel={`${progress.received} of ${progress.expected} boxes received`} accessibilityRole="progressbar" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          {Array.from({ length: progressSlots }, (_, i) => <View key={i} style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: i < filledSlots ? colors.accent : colors.borderStrong }} />)}
         </View>
       </ScannerModal>
     </View>
   );
 }
+
+/** Cap visual dots so large receipts stay compact; exact totals remain in the progress label. */
+const RECEIVE_PROGRESS_DOTS = 20;

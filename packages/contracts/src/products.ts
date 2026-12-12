@@ -16,6 +16,8 @@ export const productUnitInput = z.object({
   /** How many base units one of this unit holds. Base unit is always 1. */
   conversionFactor: positiveDecimal,
   sellingPrice: nonNegativeDecimal,
+  /** The package size preselected when receiving this product; omitted by older clients. */
+  isDefaultPack: z.boolean().optional(),
 });
 
 export const createProductRequest = z.object({

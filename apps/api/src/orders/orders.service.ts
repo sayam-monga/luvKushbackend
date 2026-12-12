@@ -240,6 +240,8 @@ export class OrdersService {
     const { updated, item, sticker } = await this.prisma.$transaction(async (tx) => {
       const o = await this.lock(tx, ctx.tenantId, id);
       this.assertPacking(o, ctx);
+      const selectedItem = input.itemId ? o.items.find((i) => i.id === input.itemId) : undefined;
+      if (input.itemId && !selectedItem) throw new NotFoundException('Order item not found');
       const box = await this.qr.lockCode(tx, ctx.tenantId, input.code);
 
       if (box) {
@@ -247,9 +249,14 @@ export class OrdersService {
         if (box.status === 'VOID') throw new BusinessRuleException('QR_VOID', 'This sticker was voided. Use its replacement.');
         if (box.status === 'EMPTY') throw new BusinessRuleException('QR_EMPTY', 'This box is empty.');
         const product = await tx.product.findUniqueOrThrow({ where: { id: box.productId! }, select: { id: true, sku: true, name: true } });
+        if (selectedItem && selectedItem.productId !== product.id) {
+          throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not the selected item ${selectedItem.description} (${selectedItem.sku})`, { sku: product.sku, expectedSku: selectedItem.sku });
+        }
         const lines = o.items.filter((i) => i.productId === product.id);
         if (!lines.length) throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not on this order`, { sku: product.sku });
-        const target = lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
+        const target = selectedItem
+          ? (selectedItem.pickedBase.lessThan(selectedItem.baseQuantity) ? selectedItem : undefined)
+          : lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
         if (!target) throw new BusinessRuleException('ALREADY_COMPLETE', `${product.name} is already fully packed`, { sku: product.sku });
         const need = target.baseQuantity.sub(target.pickedBase);
         const qty = input.quantity ? dec(input.quantity) : Prisma.Decimal.min(need, box.remainingQty);
@@ -267,9 +274,14 @@ export class OrdersService {
         select: { id: true, sku: true, name: true },
       });
       if (!product) throw new NotFoundException({ code: 'UNKNOWN_CODE', message: 'This code does not match any product or sticker' });
+      if (selectedItem && selectedItem.productId !== product.id) {
+        throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not the selected item ${selectedItem.description} (${selectedItem.sku})`, { sku: product.sku, expectedSku: selectedItem.sku });
+      }
       const lines = o.items.filter((i) => i.productId === product.id);
       if (!lines.length) throw new BusinessRuleException('WRONG_ITEM', `${product.name} (${product.sku}) is not on this order`, { sku: product.sku });
-      const target = lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
+      const target = selectedItem
+        ? (selectedItem.pickedBase.lessThan(selectedItem.baseQuantity) ? selectedItem : undefined)
+        : lines.find((l) => l.pickedBase.lessThan(l.baseQuantity));
       if (!target) throw new BusinessRuleException('ALREADY_COMPLETE', `${product.name} is already fully packed`, { sku: product.sku });
       const need = target.baseQuantity.sub(target.pickedBase);
       const qty = dec(input.quantity ?? 1).mul(target.baseQuantity).div(target.quantity);

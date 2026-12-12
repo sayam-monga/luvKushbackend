@@ -62,9 +62,11 @@ export function tookMessage(taken: string, remainingInBox: string, unit: string)
 
 // ───────────── labelling existing stock ─────────────
 
-/** The usual box for a product is its largest unit conversion (a box of 50 pieces has factor 50). */
-export function usualBoxFromUnits(units: { conversionFactor: string }[]): number {
-  const best = units.reduce((m, u) => Math.max(m, num(u.conversionFactor)), 0);
+/** Use the configured receiving pack, falling back to the largest non-base unit for legacy products. */
+export function usualBoxFromUnits(units: { conversionFactor: string; isBase?: boolean; isDefaultPack?: boolean }[]): number {
+  const selected = units.find((u) => !u.isBase && u.isDefaultPack);
+  if (selected) return num(selected.conversionFactor);
+  const best = units.filter((u) => !u.isBase).reduce((m, u) => Math.max(m, num(u.conversionFactor)), 0);
   return best > 0 ? best : 1;
 }
 
@@ -77,6 +79,13 @@ export function remainingToLabel(unlabelledAtStart: number, labelled: { quantity
 /** Prefill for a box: the usual box, but no more than is left to label (RECEIVE has no cap). */
 export function defaultBoxQuantity(usualBox: number, remaining: number | null): number {
   return remaining === null ? usualBox : Math.min(usualBox, remaining);
+}
+
+/** Progress for a planned receive batch; only confirmed stickers count toward the target. */
+export function plannedBoxProgress(planned: number, confirmed: number): { target: number; completed: number; done: boolean } {
+  const target = Number.isInteger(planned) && planned > 0 ? planned : 0;
+  const completed = Math.min(target, Math.max(0, Math.floor(confirmed)));
+  return { target, completed, done: target > 0 && completed >= target };
 }
 
 // ───────────── reconciliation ─────────────

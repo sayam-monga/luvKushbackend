@@ -3,7 +3,7 @@ import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
 import { useScreenAwake } from '../../lib/awake';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ScanLine, X } from 'lucide-react-native';
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PackLine } from '../../components/pack-line';
@@ -15,9 +15,9 @@ import { ApiError, errorMessage } from '../../lib/api/client';
 import { openLinesFromError, type OpenLine } from '../../lib/api/errors';
 import { ordersApi, qrApi } from '../../lib/api/endpoints';
 import { useAuth } from '../../lib/auth';
-import { canMarkReady, initialPackState, lineState, looseLines, needText, orderProgress, packReducer, packedText, pickLabel, qty, readySummary, scanErrorBanner } from '../../lib/packing';
+import { canMarkReady, initialPackState, lineState, looseLines, needText, orderProgress, packReducer, packedText, pickLabel, qrMatchesItem, qty, readySummary, scanErrorBanner } from '../../lib/packing';
 import { settings } from '../../lib/settings';
-import { clampTake, initialTake, maxTake, parseTypedTake, takeToApi } from '../../lib/take';
+import { clampTake, initialTake, maxTake, MIN_TAKE_QTY, parseTypedTake, quantityStepForUnit, takeToApi } from '../../lib/take';
 import type { QrView } from '@wholesaleos/contracts';
 import { onOrderEvent } from '../../lib/realtime';
 import { feedback } from '../../lib/sound';
@@ -37,31 +37,43 @@ export default function PackScreen() {
   const [ps, dispatch] = useReducer(packReducer, initialPackState);
   const [scanning, setScanning] = useState(false);
   const [lineId, setLineId] = useState<string | null>(null);
+  const [scanItemId, setScanItemId] = useState<string | null>(null);
   const [confirmReady, setConfirmReady] = useState(false);
   const [openList, setOpenList] = useState<OpenLine[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
   // Sticker scanned and waiting for "how many do I take" (skipped by the Quick scan setting)
-  const [take, setTake] = useState<{ view: QrView; value: number } | null>(null);
+  const [take, setTake] = useState<{ view: QrView; value: number; itemId: string } | null>(null);
+  const [takeValid, setTakeValid] = useState(true);
+  const scanSession = useRef(0);
   const [replacing, setReplacing] = useState(false);
   const o = q.data;
 
   const setOrder = useCallback((next: OrderView) => qc.setQueryData(key, next), [qc, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const startLineScan = (itemId: string) => {
+    scanSession.current += 1;
+    setLineId(null);
+    setScanItemId(itemId);
+    setTake(null);
+    setTakeValid(true);
+    setOutcome(null);
+    setScanning(true);
+  };
 
   // Cancelled mid-packing: socket event, or the order refetched as CANCELLED
   useEffect(() => onOrderEvent((e) => { if (e.orderId === id && e.event === 'order.cancelled') dispatch({ type: 'cancelled' }); }), [id]);
   useEffect(() => { if (o?.status === 'CANCELLED') dispatch({ type: 'cancelled' }); }, [o?.status]);
-  useEffect(() => { if (ps.cancelled) { setScanning(false); setLineId(null); setConfirmReady(false); feedback.alarmBurst(); } return () => { if (ps.cancelled) feedback.stopAll(); }; }, [ps.cancelled]);
+  useEffect(() => { if (ps.cancelled) { setScanning(false); setLineId(null); setScanItemId(null); setConfirmReady(false); feedback.alarmBurst(); } return () => { if (ps.cancelled) feedback.stopAll(); }; }, [ps.cancelled]);
 
   // Not mine / not active: leave this screen in a sensible way
   // Only trust a status fetched after this screen opened: the cached copy from the detail screen may still say PENDING
   useEffect(() => { if (q.isFetchedAfterMount && o?.status === 'PENDING') router.replace(`/order/${id}`); }, [q.isFetchedAfterMount, o?.status, id, router]);
 
   /** POST the scan. quantity omitted: the server takes what the line needs, capped by the box. */
-  const postScan = async (code: string, quantity?: number): Promise<ScanOutcome> => {
+  const postScan = async (code: string, itemId: string, quantity?: number): Promise<ScanOutcome> => {
     try {
-      const r = await ordersApi.scan(id, code, quantity === undefined ? undefined : takeToApi(quantity));
+      const r = await ordersApi.scan(id, code, itemId, quantity === undefined ? undefined : takeToApi(quantity));
       setOrder(r.order);
       dispatch({ type: 'scan_ok', matched: r.matched });
       feedback.success();
@@ -93,29 +105,41 @@ export default function PackScreen() {
    */
   const onCode = async (code: string): Promise<ScanOutcome | null> => {
     setOutcome(null);
+    const session = scanSession.current;
+    const itemId = scanItemId;
+    const selectedLine = itemId ? o?.items.find((item) => item.id === itemId) : null;
+    if (!itemId || !selectedLine) return failScan('WRONG_ITEM', 'Choose an order item before scanning its box sticker.');
     const prefs = settings();
     if (!prefs.isLoaded()) await prefs.load();
+    if (session !== scanSession.current) return null;
     let view: QrView;
-    try { view = await qrApi.get(code, id); } catch (e) {
+    try { view = await qrApi.get(code, id, itemId); } catch (e) {
+      if (session !== scanSession.current) return null;
       if (e instanceof ApiError && e.code === 'UNKNOWN_QR') return failScan('UNKNOWN_QR', e.message);
       if (e instanceof ApiError) return failScan(e.code, e.message, e.body);
       return failScan('SCAN_FAILED', errorMessage(e));
     }
+    if (session !== scanSession.current) return null;
+    if (!qrMatchesItem(view, itemId, selectedLine.productId)) {
+      return failScan('WRONG_ITEM', `${view.productName ?? view.sku ?? 'This box'} cannot be used for ${selectedLine.description}.`);
+    }
     if (view.status === 'ACTIVE' && view.forOrder && !prefs.getQuickScan()) {
-      setTake({ view, value: initialTake(view.forOrder.suggested, view.remainingQty, view.forOrder.needed) });
+      setTakeValid(true);
+      setTake({ view, itemId, value: initialTake(view.forOrder.suggested, view.remainingQty, view.forOrder.needed) });
       return null;
     }
     // Not usable (blank, void, empty, wrong item, line complete) or quick scan: the server decides and words the error
-    return postScan(code);
+    return postScan(code, itemId);
   };
 
   const confirmTake = async () => {
     if (!take) return;
-    const { view, value } = take;
+    const { view, value, itemId } = take;
     setBusy(true);
-    const r = await postScan(view.code, value);
+    const r = await postScan(view.code, itemId, value);
     setBusy(false);
     setTake(null);
+    setTakeValid(true);
     setOutcome(r);
   };
 
@@ -173,11 +197,14 @@ export default function PackScreen() {
   const prog = orderProgress(o.items);
   const ready = canMarkReady(o.items);
   const line = o.items.find((i) => i.id === lineId) ?? null;
+  const scanLine = o.items.find((i) => i.id === scanItemId) ?? null;
+  const nextLine = o.items.find((i) => lineState(i) === 'open') ?? null;
   const summary = readySummary(o.items);
 
   const takeLine = take?.view.forOrder ? o.items.find((i) => i.id === take.view.forOrder!.itemId) ?? null : null;
   const takeMax = take?.view.forOrder ? maxTake(take.view.remainingQty, take.view.forOrder.needed) : 0;
   const takeUnit = take?.view.baseUnit ?? takeLine?.baseUnit ?? '';
+  const takeStep = quantityStepForUnit(takeUnit);
   const takePanel = take && take.view.forOrder ? (
     <PanelCard>
       <View style={{ gap: 2 }}>
@@ -189,10 +216,10 @@ export default function PackScreen() {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><T color={colors.text2}>Order still needs</T><T weight="bold">{qty(take.view.forOrder.needed)} {takeUnit}</T></View>
       </View>
       <T weight="semibold" color={colors.text2}>Take</T>
-      <QtyAdjust label="Take" unit={takeUnit} value={take.value} parse={(t) => parseTypedTake(t, takeMax)}
-        onChange={(n) => setTake({ ...take, value: clampTake(n, takeMax) })} canDec={take.value > 1} canInc={take.value < takeMax} />
-      <Button label={`Confirm: take ${qty(take.value)} ${takeUnit}`} variant="primary" size="xl" loading={busy} onPress={() => { void confirmTake(); }} />
-      <Button label="Cancel" onPress={() => setTake(null)} />
+      <QtyAdjust label="Take" unit={takeUnit} value={take.value} parse={(t) => parseTypedTake(t, takeMax, takeStep)} decimal={takeStep < 1} step={takeStep} onValidityChange={setTakeValid}
+        onChange={(n) => setTake({ ...take, value: clampTake(n, takeMax) })} canDec={take.value > (takeStep === 1 ? 1 : MIN_TAKE_QTY)} canInc={take.value < takeMax} />
+      <Button label={`Confirm: take ${qty(take.value)} ${takeUnit}`} variant="primary" size="xl" disabled={!takeValid} loading={busy} onPress={() => { void confirmTake(); }} />
+      <Button label="Cancel" onPress={() => { setTakeValid(true); setTake(null); }} />
     </PanelCard>
   ) : null;
 
@@ -230,16 +257,17 @@ export default function PackScreen() {
             {error ? <Banner tone="error" title={error} /> : null}
           </View>
         }
-        renderItem={({ item }) => <PackLine item={item} flashNonce={ps.flash?.itemId === item.id ? ps.flash.nonce : 0} onPress={() => setLineId(item.id)} />}
+        renderItem={({ item }) => <PackLine item={item} flashNonce={ps.flash?.itemId === item.id ? ps.flash.nonce : 0} onPress={() => setLineId(item.id)} onScan={() => startLineScan(item.id)} />}
       />
 
       <View style={{ padding: 16, paddingBottom: Math.max(insets.bottom, 16), gap: 10, backgroundColor: colors.surface, borderTopWidth: hairline, borderTopColor: colors.border }}>
-        <Button label="SCAN" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} onPress={() => setScanning(true)} />
+        <Button label="SCAN NEXT ITEM" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} disabled={!nextLine} onPress={() => { if (nextLine) startLineScan(nextLine.id); }} />
         <Button label="ORDER READY" variant={ready ? 'primary' : 'secondary'} loading={busy && !confirmReady} onPress={() => { void tryReady(); }} />
       </View>
 
-      <ScannerModal open={scanning} onClose={() => { setScanning(false); setTake(null); setOutcome(null); dispatch({ type: 'dismiss_banner' }); }} onCode={onCode} title="Scan box stickers"
-        hint="Scan the sticker on the box." outcome={outcome} onOutcome={setOutcome} panel={takePanel}>
+      <ScannerModal open={scanning} onClose={() => { scanSession.current += 1; setScanning(false); setScanItemId(null); setTake(null); setTakeValid(true); setOutcome(null); dispatch({ type: 'dismiss_banner' }); }} onCode={onCode} title={scanLine ? `Scan ${scanLine.description}` : 'Scan box stickers'}
+        hint={scanLine ? `Only ${scanLine.sku} box stickers can be used here.` : 'Choose an order item before scanning.'} outcome={outcome} onOutcome={setOutcome} panel={takePanel}>
+        {scanLine ? <T weight="semibold" color={colors.white} numberOfLines={1}>{scanLine.sku} · {qty(scanLine.baseQuantity)} {scanLine.baseUnit} needed</T> : null}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <T weight="bold" color={colors.white}>{prog.finished} of {prog.total} lines</T>
           <T color="#A1A1AA">{ps.scanCount} scanned</T>

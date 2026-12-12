@@ -21,7 +21,7 @@ export function productView(p: Full, unitCodes: Map<string, string>, canSeePrice
     baseUnitId: p.baseUnitId, isActive: p.isActive, version: p.version, updatedAt: p.updatedAt,
     units: p.units
       .sort((a, b) => a.conversionFactor.comparedTo(b.conversionFactor))
-      .map((u) => ({ unitId: u.unitId, unitCode: unitCodes.get(u.unitId) ?? null, conversionFactor: s4(u.conversionFactor), sellingPrice: canSeePrices ? s4(u.sellingPrice) : null, isBase: u.isBase })),
+      .map((u) => ({ unitId: u.unitId, unitCode: unitCodes.get(u.unitId) ?? null, conversionFactor: s4(u.conversionFactor), sellingPrice: canSeePrices ? s4(u.sellingPrice) : null, isBase: u.isBase, isDefaultPack: u.isDefaultPack })),
     barcodes: p.barcodes.map((b) => b.code),
   };
 }
@@ -76,6 +76,9 @@ export class ProductsService {
     if (extraUnitIds.includes(input.baseUnitId) || new Set(extraUnitIds).size !== extraUnitIds.length) {
       throw new BadRequestException({ code: 'DUPLICATE_UNIT', message: 'Each unit may appear once, and the base unit cannot be repeated' });
     }
+    if (input.additionalUnits.filter((u) => u.isDefaultPack).length > 1) {
+      throw new BadRequestException({ code: 'MULTIPLE_DEFAULT_PACKS', message: 'Choose only one default pack unit' });
+    }
     return this.prisma.$transaction(async (tx) => {
       await assertTenantRefs(tx, ctx.tenantId, { units: [input.baseUnitId, ...extraUnitIds], categoryId: input.categoryId, brandId: input.brandId });
       const p = await tx.product.create({
@@ -86,7 +89,7 @@ export class ProductsService {
           lowStockThreshold: input.lowStockThreshold ? dec(input.lowStockThreshold) : null,
           units: { create: [
             { tenantId: ctx.tenantId, unitId: input.baseUnitId, conversionFactor: dec(1), sellingPrice: dec(input.baseSellingPrice), isBase: true },
-            ...input.additionalUnits.map((u) => ({ tenantId: ctx.tenantId, unitId: u.unitId, conversionFactor: dec(u.conversionFactor), sellingPrice: dec(u.sellingPrice) })),
+            ...input.additionalUnits.map((u) => ({ tenantId: ctx.tenantId, unitId: u.unitId, conversionFactor: dec(u.conversionFactor), sellingPrice: dec(u.sellingPrice), isDefaultPack: u.isDefaultPack ?? false })),
           ] },
           barcodes: { create: [...new Set(input.barcodes)].map((code) => ({ tenantId: ctx.tenantId, code })) },
         },
@@ -126,6 +129,13 @@ export class ProductsService {
           throw new BadRequestException({ code: 'BASE_UNIT_REQUIRED', message: 'Units must include the base unit with conversion factor 1' });
         }
         if (new Set(input.units.map((u) => u.unitId)).size !== input.units.length) throw new BadRequestException({ code: 'DUPLICATE_UNIT', message: 'Each unit may appear once' });
+        const effectiveDefaultPacks = input.units.filter((u) => u.isDefaultPack ?? current.units.find((existing) => existing.unitId === u.unitId)?.isDefaultPack ?? false);
+        if (effectiveDefaultPacks.length > 1) {
+          throw new BadRequestException({ code: 'MULTIPLE_DEFAULT_PACKS', message: 'Choose only one default pack unit' });
+        }
+        if (effectiveDefaultPacks.some((u) => u.unitId === current.baseUnitId)) {
+          throw new BadRequestException({ code: 'BASE_UNIT_CANNOT_BE_DEFAULT_PACK', message: 'The default pack must be a pack unit, not the base unit' });
+        }
         // Conversion factors of existing units are immutable: changing them would silently
         // re-value every historical stock movement entered in that unit.
         for (const u of input.units) {
@@ -139,8 +149,8 @@ export class ProductsService {
         for (const u of input.units) {
           await tx.productUnit.upsert({
             where: { productId_unitId: { productId: id, unitId: u.unitId } },
-            update: { sellingPrice: dec(u.sellingPrice) },
-            create: { tenantId: ctx.tenantId, productId: id, unitId: u.unitId, conversionFactor: dec(u.conversionFactor), sellingPrice: dec(u.sellingPrice), isBase: u.unitId === current.baseUnitId },
+            update: { sellingPrice: dec(u.sellingPrice), isDefaultPack: u.isDefaultPack ?? current.units.find((existing) => existing.unitId === u.unitId)?.isDefaultPack ?? false },
+            create: { tenantId: ctx.tenantId, productId: id, unitId: u.unitId, conversionFactor: dec(u.conversionFactor), sellingPrice: dec(u.sellingPrice), isBase: u.unitId === current.baseUnitId, isDefaultPack: u.isDefaultPack ?? false },
           });
         }
       }
@@ -149,7 +159,9 @@ export class ProductsService {
         await tx.productBarcode.createMany({ data: [...new Set(input.barcodes)].map((code) => ({ tenantId: ctx.tenantId, productId: id, code })) });
       }
       const after = productView(await tx.product.findUniqueOrThrow({ where: { id }, include }), codes);
-      const priceChanged = JSON.stringify(before.units) !== JSON.stringify(after.units);
+      const unitPricesBefore = before.units.map(({ unitId, unitCode, conversionFactor, sellingPrice, isBase }) => ({ unitId, unitCode, conversionFactor, sellingPrice, isBase }));
+      const unitPricesAfter = after.units.map(({ unitId, unitCode, conversionFactor, sellingPrice, isBase }) => ({ unitId, unitCode, conversionFactor, sellingPrice, isBase }));
+      const priceChanged = JSON.stringify(unitPricesBefore) !== JSON.stringify(unitPricesAfter);
       await this.audit.record(tx, ctx, { action: priceChanged ? 'product.price_changed' : 'product.updated', entityType: 'product', entityId: id, before, after });
       return after;
     });

@@ -44,6 +44,7 @@ export interface ProductUnit {
   conversionFactor: string;
   sellingPrice: string;
   isBase: boolean;
+  isDefaultPack?: boolean;
 }
 
 export interface Product {

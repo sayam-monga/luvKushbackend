@@ -2,7 +2,7 @@ import type { StickerReconciliationRow } from '@wholesaleos/contracts';
 import { ApiError } from '../lib/api/errors';
 import {
   adjustEffect, boxProblem, clampQuantity, defaultBoxQuantity, initialTake, looksLikeSticker, parseStickerCode, problemMessage,
-  reconRowView, remainingToLabel, stickerError, takeLimit, tookMessage, usualBoxFromUnits,
+  plannedBoxProgress, reconRowView, remainingToLabel, stickerError, takeLimit, tookMessage, usualBoxFromUnits,
 } from '../lib/stickers';
 
 describe('parseStickerCode', () => {
@@ -44,8 +44,9 @@ describe('take quantity clamping', () => {
 });
 
 describe('label existing stock math', () => {
-  it('picks the largest unit conversion as the usual box', () => {
+  it('uses the configured receiving pack and falls back to the largest non-base unit', () => {
     expect(usualBoxFromUnits([{ conversionFactor: '1' }, { conversionFactor: '50' }, { conversionFactor: '12' }])).toBe(50);
+    expect(usualBoxFromUnits([{ conversionFactor: '1', isBase: true }, { conversionFactor: '50', isDefaultPack: true }, { conversionFactor: '500' }])).toBe(50);
     expect(usualBoxFromUnits([])).toBe(1);
   });
   it('counts down what is left and never goes negative', () => {
@@ -60,6 +61,14 @@ describe('label existing stock math', () => {
     expect(defaultBoxQuantity(50, 20)).toBe(20);
     expect(defaultBoxQuantity(50, null)).toBe(50);
     expect(defaultBoxQuantity(50, 0)).toBe(0);
+  });
+  it('counts only confirmed boxes toward a valid receive target', () => {
+    expect(plannedBoxProgress(4, 0)).toEqual({ target: 4, completed: 0, done: false });
+    expect(plannedBoxProgress(4, 3)).toEqual({ target: 4, completed: 3, done: false });
+    expect(plannedBoxProgress(4, 4)).toEqual({ target: 4, completed: 4, done: true });
+    expect(plannedBoxProgress(4, 6)).toEqual({ target: 4, completed: 4, done: true });
+    expect(plannedBoxProgress(0, 0)).toEqual({ target: 0, completed: 0, done: false });
+    expect(plannedBoxProgress(2.5, 2)).toEqual({ target: 0, completed: 0, done: false });
   });
 });
 

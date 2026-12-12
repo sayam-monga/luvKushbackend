@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { nonNegativeDecimal, paginationQuery, positiveDecimal, uuid } from './common';
 
+/** Add both identifiers when looking up a sticker for one selected order line. */
+export const qrLookupQuery = z.object({ orderId: uuid.optional(), itemId: uuid.optional() }).superRefine((query, ctx) => {
+  if (query.itemId && !query.orderId) {
+    ctx.addIssue({ code: 'custom', path: ['orderId'], message: 'Order ID is required when selecting an order item' });
+  }
+});
+
 /**
  * Serialised stock: every sticker is one box. Quantities on stickers are always in the product's
  * BASE unit (e.g. pieces), so a box of 50 is "50 PCS" whatever unit the product is sold in.

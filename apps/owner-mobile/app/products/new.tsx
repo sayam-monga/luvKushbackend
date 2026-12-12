@@ -4,14 +4,14 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { GST_RATES } from '../../components/product-edit';
-import { Banner, Button, Chips, ErrorBanner, Field, Input, LinkText, Screen, SectionTitle, T } from '../../components/ui';
+import { Banner, Button, Chips, ErrorBanner, Field, Input, LinkText, Screen, SectionTitle, T, Toggle } from '../../components/ui';
 import { productsApi } from '../../lib/api/endpoints';
 import { ApiError } from '../../lib/api/errors';
 import { useFeatures } from '../../lib/auth';
 import { haptic } from '../../lib/haptics';
 import { colors } from '../../lib/theme';
 
-interface ExtraUnit { unitId: string; conversionFactor: string; sellingPrice: string }
+interface PackUnit { unitId: string; conversionFactor: string; sellingPrice: string }
 
 export default function NewProductScreen() {
   const router = useRouter();
@@ -24,19 +24,39 @@ export default function NewProductScreen() {
     sku: '', name: '', description: '', categoryId: '', brandId: '', hsnCode: '', taxRate: '18',
     baseUnitId: '', baseSellingPrice: '', barcodes: '', lowStockThreshold: '',
   });
-  const [extra, setExtra] = useState<ExtraUnit[]>([]);
+  const [containsSubunits, setContainsSubunits] = useState(false);
+  const [packUnit, setPackUnit] = useState<PackUnit>({ unitId: '', conversionFactor: '', sellingPrice: '' });
+  const [additionalPacks, setAdditionalPacks] = useState<PackUnit[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (k: keyof typeof v) => (t: string) => setV((s) => ({ ...s, [k]: t }));
+  const setPack = (k: keyof PackUnit) => (t: string) => setPackUnit((s) => ({ ...s, [k]: t }));
+  const setBaseUnit = (unitId: string) => {
+    set('baseUnitId')(unitId);
+    setPackUnit((s) => s.unitId === unitId ? { ...s, unitId: '' } : s);
+    setAdditionalPacks((rows) => rows.map((u) => u.unitId === unitId ? { ...u, unitId: '' } : u));
+  };
+  const baseUnitCode = units.data?.find((u) => u.id === v.baseUnitId)?.code;
+  const packUnitCode = units.data?.find((u) => u.id === packUnit.unitId)?.code;
 
   const save = useMutation({
     mutationFn: async () => {
+      setErrors({});
+      const packFactor = Number(packUnit.conversionFactor);
+      const packPrice = Number(packUnit.sellingPrice);
+      if (containsSubunits && (!packUnit.unitId || !packUnit.conversionFactor.trim() || !Number.isFinite(packFactor) || packFactor <= 0 || !packUnit.sellingPrice.trim() || !Number.isFinite(packPrice) || packPrice < 0)) {
+        setErrors({ additionalUnits: 'Choose the main pack unit, enter a positive subunit count, and enter its pack price.' });
+        throw new Error('Complete the main pack conversion.');
+      }
       const raw = {
         sku: v.sku, name: v.name, description: v.description || undefined, categoryId: v.categoryId || undefined,
         brandId: v.brandId || undefined, baseUnitId: v.baseUnitId,
         // With GST off the server taxes at 0; omit tax fields entirely
         ...(gst ? { hsnCode: v.hsnCode || undefined, taxRate: v.taxRate } : {}),
         baseSellingPrice: v.baseSellingPrice, lowStockThreshold: v.lowStockThreshold || undefined,
-        additionalUnits: extra.filter((u) => u.unitId),
+        additionalUnits: containsSubunits ? [
+          { ...packUnit, isDefaultPack: true },
+          ...additionalPacks.map((u) => ({ ...u, isDefaultPack: false })),
+        ].filter((u) => u.unitId) : [],
         barcodes: v.barcodes.split(/[\s,]+/).map((b) => b.trim()).filter(Boolean),
       };
       const parsed = createProductRequest.safeParse(raw);
@@ -69,28 +89,48 @@ export default function NewProductScreen() {
       <Field label="Description"><Input value={v.description} onChangeText={set('description')} multiline style={{ minHeight: 64, textAlignVertical: 'top' }} accessibilityLabel="Description" /></Field>
 
       <SectionTitle right={<LinkText label="Add a unit" onPress={() => router.push('/units')} />}>Units and prices</SectionTitle>
-      <Field label="Base unit" required error={errors.baseUnitId} hint="Stock is counted in this unit">
+      <Field label={containsSubunits ? 'Smallest unit (subunit)' : 'Unit'} required error={errors.baseUnitId} hint="Stock is counted in this unit">
         {units.data && units.data.length ? (
-          <Chips value={v.baseUnitId} onChange={set('baseUnitId')} options={units.data.map((u) => ({ value: u.id, label: u.code }))} />
+          <Chips value={v.baseUnitId} onChange={setBaseUnit} options={units.data.map((u) => ({ value: u.id, label: u.code }))} />
         ) : <T color={colors.muted}>No units yet. Add one first.</T>}
       </Field>
-      <Field label="Selling price per base unit (₹)" required error={errors.baseSellingPrice}><Input value={v.baseSellingPrice} onChangeText={set('baseSellingPrice')} keyboardType="decimal-pad" numeric invalid={!!errors.baseSellingPrice} accessibilityLabel="Selling price" /></Field>
-      {extra.map((u, i) => (
-        <View key={i} style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 12, marginBottom: 12, backgroundColor: colors.surface }}>
+      <Field label={`Selling price per ${baseUnitCode ?? 'unit'} (₹)`} required error={errors.baseSellingPrice}><Input value={v.baseSellingPrice} onChangeText={set('baseSellingPrice')} keyboardType="decimal-pad" numeric invalid={!!errors.baseSellingPrice} accessibilityLabel="Selling price" /></Field>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 6 }}>
+        <T>Contains subunits</T>
+        <Toggle value={containsSubunits} onChange={setContainsSubunits} label="Contains subunits" />
+      </View>
+      {containsSubunits && (
+        <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 12, marginBottom: 12, marginTop: 8, backgroundColor: colors.surface }}>
           <Field label="Pack unit">
-            <Chips value={u.unitId} onChange={(unitId) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, unitId } : y)))}
-              options={(units.data ?? []).filter((x) => x.id !== v.baseUnitId).map((x) => ({ value: x.id, label: x.code }))} />
+            <Chips value={packUnit.unitId} onChange={setPack('unitId')}
+              options={(units.data ?? []).filter((x) => x.id !== v.baseUnitId && !additionalPacks.some((u) => u.unitId === x.id)).map((x) => ({ value: x.id, label: x.code }))} />
           </Field>
           <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 1 }}><Field label="Base units per pack"><Input value={u.conversionFactor} keyboardType="decimal-pad" numeric onChangeText={(t) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, conversionFactor: t } : y)))} accessibilityLabel="Base units per pack" /></Field></View>
-            <View style={{ flex: 1 }}><Field label="Pack price (₹)"><Input value={u.sellingPrice} keyboardType="decimal-pad" numeric onChangeText={(t) => setExtra((x) => x.map((y, j) => (j === i ? { ...y, sellingPrice: t } : y)))} accessibilityLabel="Pack price" /></Field></View>
+            <View style={{ flex: 1 }}><Field label={`Subunits per ${packUnitCode ?? 'pack'}`}><Input value={packUnit.conversionFactor} keyboardType="decimal-pad" numeric onChangeText={setPack('conversionFactor')} accessibilityLabel="Subunits per pack" /></Field></View>
+            <View style={{ flex: 1 }}><Field label="Pack price (₹)"><Input value={packUnit.sellingPrice} keyboardType="decimal-pad" numeric onChangeText={setPack('sellingPrice')} accessibilityLabel="Pack price" /></Field></View>
           </View>
-          <Button label="Remove pack unit" variant="ghost" small onPress={() => setExtra((x) => x.filter((_, j) => j !== i))} />
+          {packUnitCode && baseUnitCode && Number(packUnit.conversionFactor) > 0 ? <T weight="semibold" color={colors.text2}>{`1 ${packUnitCode} = ${packUnit.conversionFactor} ${baseUnitCode}`}</T> : null}
         </View>
-      ))}
+      )}
+      {containsSubunits && additionalPacks.map((u, i) => {
+        const extraCode = units.data?.find((x) => x.id === u.unitId)?.code;
+        return (
+          <View key={i} style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 12, marginBottom: 12, backgroundColor: colors.surface }}>
+            <Field label="Additional pack unit">
+              <Chips value={u.unitId} onChange={(unitId) => setAdditionalPacks((rows) => rows.map((x, j) => j === i ? { ...x, unitId } : x))}
+                options={(units.data ?? []).filter((x) => x.id !== v.baseUnitId && x.id !== packUnit.unitId && !additionalPacks.some((other, j) => j !== i && other.unitId === x.id)).map((x) => ({ value: x.id, label: x.code }))} />
+            </Field>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1 }}><Field label={`Subunits per ${extraCode ?? 'pack'}`}><Input value={u.conversionFactor} keyboardType="decimal-pad" numeric onChangeText={(t) => setAdditionalPacks((rows) => rows.map((x, j) => j === i ? { ...x, conversionFactor: t } : x))} accessibilityLabel="Subunits per additional pack" /></Field></View>
+              <View style={{ flex: 1 }}><Field label="Pack price (₹)"><Input value={u.sellingPrice} keyboardType="decimal-pad" numeric onChangeText={(t) => setAdditionalPacks((rows) => rows.map((x, j) => j === i ? { ...x, sellingPrice: t } : x))} accessibilityLabel="Additional pack price" /></Field></View>
+            </View>
+            {extraCode && baseUnitCode && Number(u.conversionFactor) > 0 ? <T weight="semibold" color={colors.text2}>{`1 ${extraCode} = ${u.conversionFactor} ${baseUnitCode}`}</T> : null}
+            <Button label="Remove pack unit" variant="ghost" small onPress={() => setAdditionalPacks((rows) => rows.filter((_, j) => j !== i))} />
+          </View>
+        );
+      })}
+      {containsSubunits ? <Button label="Add another pack unit" small onPress={() => setAdditionalPacks((rows) => [...rows, { unitId: '', conversionFactor: '', sellingPrice: '' }])} style={{ alignSelf: 'flex-start' }} /> : null}
       {errors.additionalUnits ? <T v="caption" color={colors.danger}>{errors.additionalUnits}</T> : null}
-      <Button label="Add pack unit" small onPress={() => setExtra((x) => [...x, { unitId: '', conversionFactor: '', sellingPrice: '' }])} style={{ alignSelf: 'flex-start' }} />
-      <T v="caption" color={colors.muted} style={{ marginTop: 6, marginBottom: 14 }}>Pack conversions cannot be changed after the product is created.</T>
       <Field label="Barcodes / QR codes" hint="Separate with commas or spaces" error={errors.barcodes}><Input value={v.barcodes} onChangeText={set('barcodes')} autoCapitalize="none" autoCorrect={false} accessibilityLabel="Barcodes" /></Field>
 
       {save.isError && (save.error instanceof ApiError ? <ErrorBanner error={save.error} /> : <Banner tone="red">{save.error.message}</Banner>)}

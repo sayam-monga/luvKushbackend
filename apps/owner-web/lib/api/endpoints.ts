@@ -164,7 +164,7 @@ export const ordersApi = {
   cancel: (id: string, reason: string) => api.post<OrderView>(`/orders/${id}/cancel`, { reason }),
   start: (id: string, takeover = false) => api.post<OrderView>(`/orders/${id}/start`, { takeover }),
   /** The API answers a scan with the updated order, the line it counted and the box it took from. */
-  scan: (id: string, code: string, quantity?: string) => api.post<ScanResult>(`/orders/${id}/scan`, quantity ? { code, quantity } : { code }),
+  scan: (id: string, code: string, quantity?: string, itemId?: string) => api.post<ScanResult>(`/orders/${id}/scan`, { code, ...(quantity ? { quantity } : {}), ...(itemId ? { itemId } : {}) }),
   undoPick: (id: string, pickId: string) => api.post<OrderView>(`/orders/${id}/picks/${pickId}/undo`),
   setPicked: (id: string, itemId: string, quantity: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/picked`, { quantity }),
   short: (id: string, itemId: string, reason: string) => api.post<OrderView>(`/orders/${id}/items/${itemId}/short`, { reason }),
@@ -212,7 +212,7 @@ export const qrApi = {
   batchCodes: (id: string) => api.get<{ batch: QrBatchView; codes: { code: string; status: QrStatus }[] }>(`/qr/batches/${id}/codes`),
   reconciliation: (q: { search?: string; onlyUnstickered?: boolean }) => api.get<StickerReconciliationRow[]>('/qr/reconciliation', { ...q }),
   list: (q: QrListParams) => api.get<Paginated<QrView>>('/qr', { ...q }),
-  get: (code: string, orderId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId }),
+  get: (code: string, orderId?: string, itemId?: string) => api.get<QrView>(`/qr/${encodeURIComponent(code)}`, { orderId, itemId }),
   bind: (code: string, body: BindBody, idempotencyKey: string) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/bind`, body, { idempotencyKey }),
   adjust: (code: string, body: { quantity: string; reason: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/adjust`, body),
   void: (code: string, body: { reason: string; replaceWithCode?: string }) => api.post<QrView>(`/qr/${encodeURIComponent(code)}/void`, body),
