@@ -12,10 +12,11 @@ import { num, qty } from '../../lib/format';
 import { haptic } from '../../lib/haptics';
 import { useDebounce } from '../../lib/hooks/use-debounce';
 import { useIdempotencyKey } from '../../lib/hooks/use-idempotency-key';
-import { clampQuantity, defaultBoxQuantity, parseStickerCode, plannedBoxProgress, remainingToLabel, round4, stickerError, usualBoxFromUnits } from '../../lib/stickers';
+import { clampQuantity, defaultBoxQuantity, initialLabelMode, parseStickerCode, plannedBoxProgress, remainingToLabel, round4, stickerError, usualBoxFromUnits } from '../../lib/stickers';
+import type { LabelMode } from '../../lib/stickers';
 import { colors } from '../../lib/theme';
 
-type Mode = 'TAG_EXISTING' | 'RECEIVE';
+type Mode = LabelMode;
 interface Entry { code: string; quantity: string; mode: Mode }
 
 /** Receiving has no upper bound: new goods are not in stock yet, so there is nothing to cap against. */
@@ -27,10 +28,11 @@ export default function LabelStockScreen() {
   const { can } = useAuth();
   const canTag = can('inventory.adjust');
   const key = useIdempotencyKey();
-  const [mode, setMode] = useState<Mode>(params.mode === 'RECEIVE' ? 'RECEIVE' : params.mode === 'TAG_EXISTING' || canTag ? 'TAG_EXISTING' : 'RECEIVE');
+  const [mode, setMode] = useState<Mode>(initialLabelMode(params.mode, canTag));
   const [product, setProduct] = useState<Product | null>(null);
   const [loadingProduct, setLoadingProduct] = useState(!!params.productId);
   const [baseline, setBaseline] = useState<number | null>(null);
+  const [reconciliationLoading, setReconciliationLoading] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [plannedBoxes, setPlannedBoxes] = useState('');
   const [scanningStarted, setScanningStarted] = useState(false);
@@ -43,6 +45,7 @@ export default function LabelStockScreen() {
   const [error, setError] = useState<string | null>(null);
   const [lastOk, setLastOk] = useState<string | null>(null);
   const chooseRequest = useRef(0);
+  const loadedParamProduct = useRef<string | null>(null);
   const s = useDebounce(search.trim());
 
   const received = mode === 'RECEIVE';
@@ -66,17 +69,42 @@ export default function LabelStockScreen() {
 
   const choose = useCallback(async (p: Product) => {
     const request = ++chooseRequest.current;
-    setProduct(p); setEntries([]); setBaseline(null); setError(null); setLastOk(null); setQtyText(''); setPlannedBoxes(''); setScanningStarted(false);
+    setProduct(p); setEntries([]); setBaseline(null); setReconciliationLoading(mode === 'TAG_EXISTING'); setError(null); setLastOk(null); setQtyText(''); setPlannedBoxes(''); setScanningStarted(false);
     try {
-      const rows = await qrApi.reconciliation({ search: p.sku });
-      if (request !== chooseRequest.current) return;
-      const row = rows.find((r) => r.productId === p.id);
-      setBaseline(row ? num(row.unstickered) : 0);
+      if (mode === 'TAG_EXISTING') {
+        const rows = await qrApi.reconciliation({ search: p.sku });
+        if (request !== chooseRequest.current) return;
+        const row = rows.find((r) => r.productId === p.id);
+        setBaseline(row ? num(row.unstickered) : 0);
+      }
     } catch (e) { if (request === chooseRequest.current) setError(stickerError(e)); }
-  }, []);
+    finally { if (request === chooseRequest.current) setReconciliationLoading(false); }
+  }, [mode]);
+
+  const resetSelection = () => {
+    chooseRequest.current += 1;
+    setProduct(null); setEntries([]); setBaseline(null); setCode(''); setQtyText(''); setPlannedBoxes(''); setScanningStarted(false); setError(null); setLastOk(null); setReconciliationLoading(false);
+  };
+
+  const retryReconciliation = () => {
+    if (!product) return;
+    const current = product;
+    setError(null); setBaseline(null); setReconciliationLoading(true);
+    const request = ++chooseRequest.current;
+    qrApi.reconciliation({ search: current.sku }).then((rows) => {
+      if (request !== chooseRequest.current) return;
+      const row = rows.find((r) => r.productId === current.id);
+      setBaseline(row ? num(row.unstickered) : 0);
+    }).catch((e) => {
+      if (request === chooseRequest.current) setError(stickerError(e));
+    }).finally(() => {
+      if (request === chooseRequest.current) setReconciliationLoading(false);
+    });
+  };
 
   useEffect(() => {
-    if (!params.productId) return;
+    if (!params.productId || loadedParamProduct.current === params.productId) return;
+    loadedParamProduct.current = params.productId;
     productsApi.get(params.productId).then(choose).catch((e) => setError(stickerError(e))).finally(() => setLoadingProduct(false));
   }, [params.productId, choose]);
 
@@ -143,6 +171,7 @@ export default function LabelStockScreen() {
     return (
       <Screen>
         <Segmented value={mode} onChange={(m) => { setMode(m); setPlannedBoxes(''); }} options={[...(canTag ? [{ value: 'TAG_EXISTING' as const, label: 'Label shelf stock' }] : []), { value: 'RECEIVE', label: 'New stock arrived' }]} />
+        <FlowSteps labels={received ? ['Product', 'Box count', 'Scan'] : ['Product', 'Label boxes']} activeIndex={0} />
         {!canTag ? <Banner tone="amber">Labeling stock already counted needs manager permission. Select New stock arrived only if these goods should increase inventory.</Banner> : null}
         <T color={colors.text2} style={{ marginTop: 12, marginBottom: 12 }}>
           {received ? 'Pick the product that arrived. Each sticker you link adds that quantity to stock.' : 'Pick a product, then put a blank sticker on each box already on the shelf. Stock does not change.'}
@@ -171,12 +200,13 @@ export default function LabelStockScreen() {
   const allDone = !received && baseline !== null && (remaining ?? 0) <= 0;
   const total = entries.reduce((n, x) => n + num(x.quantity), 0);
   return (
-    <Screen footer={planComplete
-      ? <Button label="Finish receiving" variant="primary" onPress={() => { chooseRequest.current += 1; setProduct(null); setEntries([]); setCode(''); setQtyText(''); setPlannedBoxes(''); setScanningStarted(false); setError(null); setLastOk(null); }} />
+    <Screen footer={planComplete || allDone
+      ? <Button label={received ? 'Finish receiving' : 'Label another product'} variant="primary" onPress={resetSelection} />
       : <Button label={received ? 'Add to stock' : 'Confirm label'} variant="primary" disabled={!canConfirm} loading={busy} onPress={() => { void confirm(); }} />}>
       {!scanningStarted && entries.length === 0 && !busy && !code ? (
         <Segmented value={mode} onChange={(m) => { setMode(m); setError(null); key.settle(); setPlannedBoxes(''); }} options={[...(canTag ? [{ value: 'TAG_EXISTING' as const, label: 'Label shelf stock' }] : []), { value: 'RECEIVE', label: 'New stock arrived' }]} />
       ) : <T v="small" weight="semibold" color={colors.text2}>{received ? 'Receiving new stock' : 'Labelling stock already on the shelf'}</T>}
+      <FlowSteps labels={received ? ['Product', 'Box count', 'Scan'] : ['Product', 'Label boxes']} activeIndex={received ? (scanningStarted ? 2 : 1) : 1} />
       {!canTag ? <View style={{ marginTop: 10 }}><Banner tone="amber">Labeling stock already counted needs manager permission. Select New stock arrived only if these goods should increase inventory.</Banner></View> : null}
 
       <Card padded style={{ marginTop: 12 }}>
@@ -185,14 +215,14 @@ export default function LabelStockScreen() {
             <T weight="semibold">{product.name}</T>
             <T v="small" color={colors.muted}>{`${product.sku} · usual box ${qty(usual)} ${unit}`}</T>
           </View>
-          {entries.length === 0 && !busy && !code ? <LinkText label="Change" onPress={() => { chooseRequest.current += 1; setProduct(null); setEntries([]); setCode(''); setQtyText(''); setPlannedBoxes(''); setScanningStarted(false); setError(null); setLastOk(null); }} /> : null}
+          {!busy && !code ? <LinkText label="Change product or mode" onPress={resetSelection} /> : null}
         </View>
         {received ? (
           <View style={{ marginTop: 14 }}>
             <T v="caption" color={colors.muted}>Added this session</T>
             <T style={{ fontSize: 34, lineHeight: 40 }} weight="semibold" num>{`${qty(total)} ${unit}`}</T>
           </View>
-        ) : baseline === null ? <Loading /> : (
+        ) : baseline === null ? reconciliationLoading ? <Loading /> : null : (
           <View style={{ marginTop: 14 }}>
             <T v="caption" color={colors.muted}>Still to label</T>
             <T style={{ fontSize: 34, lineHeight: 40 }} weight="semibold" num color={allDone ? colors.success : colors.text}>{`${qty(remaining)} ${unit}`}</T>
@@ -204,6 +234,7 @@ export default function LabelStockScreen() {
       {allDone ? <View style={{ marginTop: 12 }}><Banner tone="green" title="All labelled">Every box of this product now has a sticker.</Banner></View> : null}
       {lastOk && !error ? <View style={{ marginTop: 12 }}><Banner tone="green">{`Saved ${lastOk}`}</Banner></View> : null}
       {error ? <View style={{ marginTop: 12 }}><Banner tone="red">{error}</Banner></View> : null}
+      {!received && baseline === null && !reconciliationLoading && error ? <Button label="Retry stock check" variant="secondary" onPress={retryReconciliation} style={{ marginTop: 10 }} /> : null}
 
       {received && !scanningStarted ? (
         <View style={{ marginTop: 12 }}>
@@ -226,7 +257,7 @@ export default function LabelStockScreen() {
         </View>
       ) : null}
 
-      {(!received || scanningStarted) && !allDone && !(received && planComplete) ? (
+      {(!received || scanningStarted) && !allDone && !(received && planComplete) && (received || baseline !== null) ? (
         <>
           <SectionTitle>Next box</SectionTitle>
           <Field label="Blank sticker">
@@ -259,4 +290,16 @@ export default function LabelStockScreen() {
       <ScannerModal open={scanning === 'sticker'} onClose={() => setScanning(null)} title="Scan a blank sticker" onCode={acceptSticker} />
     </Screen>
   );
+}
+
+function FlowSteps({ labels, activeIndex }: { labels: string[]; activeIndex: number }) {
+  return <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 4 }} accessibilityLabel={`Step ${activeIndex + 1} of ${labels.length}: ${labels[activeIndex]}`}>
+    {labels.map((label, index) => {
+      const complete = index < activeIndex;
+      const active = index === activeIndex;
+      return <View key={label} style={{ minHeight: 34, flex: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: complete || active ? colors.accentSoft : colors.subtle }}>
+        <T v="caption" weight={complete || active ? 'semibold' : 'regular'} color={complete || active ? colors.accent : colors.muted}>{`${index + 1}. ${label}`}</T>
+      </View>;
+    })}
+  </View>;
 }

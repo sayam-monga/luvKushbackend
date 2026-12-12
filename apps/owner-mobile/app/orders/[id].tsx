@@ -41,9 +41,9 @@ function PackLine({ it, busy, onScan, onShort, onUndo }: {
           </Pressable>
         </View>
       ))}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-        <Button small variant="primary" label="Scan box" disabled={busy || done} onPress={onScan} />
-        <Button small variant="danger" label="Short" disabled={busy || done} onPress={onShort} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+        <Button variant="primary" label="Scan box for this item" disabled={busy || done} onPress={onScan} style={{ minHeight: 48, flexGrow: 1 }} />
+        <Button variant="danger" label="Mark short" disabled={busy || done} onPress={onShort} style={{ minHeight: 48 }} />
       </View>
     </View>
   );

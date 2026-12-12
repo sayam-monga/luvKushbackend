@@ -1,7 +1,7 @@
 import type { StickerReconciliationRow } from '@wholesaleos/contracts';
 import { ApiError } from '../lib/api/errors';
 import {
-  adjustEffect, boxProblem, clampQuantity, defaultBoxQuantity, initialTake, looksLikeSticker, parseStickerCode, problemMessage,
+  adjustEffect, boxProblem, clampQuantity, defaultBoxQuantity, initialLabelMode, initialTake, looksLikeSticker, parseStickerCode, problemMessage,
   plannedBoxProgress, reconRowView, remainingToLabel, stickerError, takeLimit, tookMessage, usualBoxFromUnits,
 } from '../lib/stickers';
 
@@ -13,6 +13,15 @@ describe('parseStickerCode', () => {
     expect(parseStickerCode('8901234567890')).toBe('8901234567890');
     expect(looksLikeSticker('WQ-1')).toBe(true);
     expect(looksLikeSticker('8901234567890')).toBe(false);
+  });
+});
+
+describe('label mode entry', () => {
+  it('defaults to receiving and only opens shelf labeling when explicitly requested with permission', () => {
+    expect(initialLabelMode(undefined, true)).toBe('RECEIVE');
+    expect(initialLabelMode('RECEIVE', true)).toBe('RECEIVE');
+    expect(initialLabelMode('TAG_EXISTING', true)).toBe('TAG_EXISTING');
+    expect(initialLabelMode('TAG_EXISTING', false)).toBe('RECEIVE');
   });
 });
 

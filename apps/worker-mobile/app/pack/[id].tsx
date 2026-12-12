@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { OrderItemView, OrderView } from '@wholesaleos/contracts';
 import { useScreenAwake } from '../../lib/awake';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ScanLine, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -64,6 +64,11 @@ export default function PackScreen() {
   // Cancelled mid-packing: socket event, or the order refetched as CANCELLED
   useEffect(() => onOrderEvent((e) => { if (e.orderId === id && e.event === 'order.cancelled') dispatch({ type: 'cancelled' }); }), [id]);
   useEffect(() => { if (o?.status === 'CANCELLED') dispatch({ type: 'cancelled' }); }, [o?.status]);
+  useEffect(() => {
+    if (!session?.user.id || o?.status !== 'PICKING' || o.picker?.id === session.user.id) return;
+    scanSession.current += 1;
+    setScanning(false); setScanItemId(null); setTake(null); setLineId(null); setConfirmReady(false); setReplacing(false);
+  }, [o?.status, o?.picker?.id, session?.user.id]);
   useEffect(() => { if (ps.cancelled) { setScanning(false); setLineId(null); setScanItemId(null); setConfirmReady(false); feedback.alarmBurst(); } return () => { if (ps.cancelled) feedback.stopAll(); }; }, [ps.cancelled]);
 
   // Not mine / not active: leave this screen in a sensible way
@@ -191,14 +196,18 @@ export default function PackScreen() {
       </View>
     );
   }
-  if (!o) return <Centered><T color={colors.muted}>{q.error ? errorMessage(q.error) : 'Loading'}</T>{q.error ? <Button label="Back" onPress={() => router.back()} /> : null}</Centered>;
+  if (!o) return <Centered>
+    <T color={colors.muted}>{q.error ? errorMessage(q.error) : 'Loading order…'}</T>
+    {q.error ? <Button label="Try again" variant="primary" loading={q.isFetching} onPress={() => { void q.refetch(); }} /> : null}
+    {q.error ? <Button label="Back to queue" onPress={() => router.replace('/')} /> : null}
+  </Centered>;
 
   const mine = o.picker?.id === session?.user.id;
+  const canOperate = o.status === 'PICKING' && mine && !ps.cancelled;
   const prog = orderProgress(o.items);
   const ready = canMarkReady(o.items);
   const line = o.items.find((i) => i.id === lineId) ?? null;
   const scanLine = o.items.find((i) => i.id === scanItemId) ?? null;
-  const nextLine = o.items.find((i) => lineState(i) === 'open') ?? null;
   const summary = readySummary(o.items);
 
   const takeLine = take?.view.forOrder ? o.items.find((i) => i.id === take.view.forOrder!.itemId) ?? null : null;
@@ -247,7 +256,7 @@ export default function PackScreen() {
         contentContainerStyle={{ padding: 16, gap: 10 }}
         ListHeaderComponent={
           <View style={{ gap: 10 }}>
-            {!mine && o.status === 'PICKING' ? <Banner tone="urgent" title={`${o.picker?.name ?? 'Someone'} took over this order`} message="Your scans will be rejected. Go back to the queue." /> : null}
+            {!mine && o.status === 'PICKING' ? <Banner tone="urgent" title={`${o.picker?.name ?? 'Someone'} took over this order`} message="This order is read-only on your device. Return to the queue to choose another." /> : null}
             {o.notes ? <View style={[card, { padding: 14, gap: 4, backgroundColor: colors.urgentSoft, borderColor: colors.urgentBorder }]}><T v="label" color={colors.urgent}>Order notes</T><T weight="medium">{o.notes}</T></View> : null}
             {ps.banner ? (
               <Pressable onPress={() => dispatch({ type: 'dismiss_banner' })} accessibilityLabel="Dismiss error">
@@ -257,12 +266,11 @@ export default function PackScreen() {
             {error ? <Banner tone="error" title={error} /> : null}
           </View>
         }
-        renderItem={({ item }) => <PackLine item={item} flashNonce={ps.flash?.itemId === item.id ? ps.flash.nonce : 0} onPress={() => setLineId(item.id)} onScan={() => startLineScan(item.id)} />}
+        renderItem={({ item }) => <PackLine item={item} flashNonce={ps.flash?.itemId === item.id ? ps.flash.nonce : 0} onPress={() => { if (canOperate) setLineId(item.id); }} onScan={() => { if (canOperate) startLineScan(item.id); }} disabled={!canOperate} />}
       />
 
       <View style={{ padding: 16, paddingBottom: Math.max(insets.bottom, 16), gap: 10, backgroundColor: colors.surface, borderTopWidth: hairline, borderTopColor: colors.border }}>
-        <Button label="SCAN NEXT ITEM" variant="primary" size="xl" icon={<ScanLine size={30} color={colors.white} />} disabled={!nextLine} onPress={() => { if (nextLine) startLineScan(nextLine.id); }} />
-        <Button label="ORDER READY" variant={ready ? 'primary' : 'secondary'} loading={busy && !confirmReady} onPress={() => { void tryReady(); }} />
+        {!canOperate ? <Button label="Back to queue" variant="primary" size="xl" onPress={() => router.replace('/')} /> : <Button label="ORDER READY" variant={ready ? 'primary' : 'secondary'} disabled={!canOperate} loading={busy && !confirmReady} onPress={() => { void tryReady(); }} />}
       </View>
 
       <ScannerModal open={scanning} onClose={() => { scanSession.current += 1; setScanning(false); setScanItemId(null); setTake(null); setTakeValid(true); setOutcome(null); dispatch({ type: 'dismiss_banner' }); }} onCode={onCode} title={scanLine ? `Scan ${scanLine.description}` : 'Scan box stickers'}
@@ -276,7 +284,7 @@ export default function PackScreen() {
 
       <ReplaceStickerFlow open={replacing} onClose={() => { setReplacing(false); void q.refetch(); }} />
 
-      {line ? <LineSheet key={line.id} orderId={id} line={line} onClose={() => setLineId(null)} onOrder={setOrder} onReplace={() => { setLineId(null); setReplacing(true); }} /> : null}
+      {line && canOperate ? <LineSheet key={line.id} orderId={id} line={line} onClose={() => setLineId(null)} onOrder={setOrder} onReplace={() => { setLineId(null); setReplacing(true); }} /> : null}
 
       <Sheet open={confirmReady} onClose={() => setConfirmReady(false)} title="Order ready?">
         <T color={colors.text2}>{o.number} for {o.customerName}</T>
